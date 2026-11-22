@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS apps (
     verify_expires_at INTEGER,
     certificate_id TEXT,
     verify_claims TEXT,
-    trust         TEXT NOT NULL DEFAULT 'managed' 
+    trust         TEXT NOT NULL DEFAULT 'managed',
+    allowed_regions TEXT NOT NULL DEFAULT '' 
 );
 
 CREATE TABLE IF NOT EXISTS grants (
@@ -78,6 +79,39 @@ CREATE TABLE IF NOT EXISTS grants (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, app_id)
 );
+
+CREATE TABLE IF NOT EXISTS installations (
+    did          TEXT PRIMARY KEY,
+    user_id      TEXT,
+    first_seen   INTEGER NOT NULL,
+    last_seen    INTEGER NOT NULL,
+    last_ip      TEXT NOT NULL DEFAULT '',
+    last_region  TEXT NOT NULL DEFAULT '',
+    last_country TEXT NOT NULL DEFAULT '',
+    last_lat     REAL,
+    last_lon     REAL,
+    last_accuracy REAL,
+    strikes      INTEGER NOT NULL DEFAULT 0,
+    locked_at    INTEGER,
+    lock_reason  TEXT NOT NULL DEFAULT '',
+    ua           TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS signals (
+    id         TEXT PRIMARY KEY,
+    did        TEXT NOT NULL,
+    user_id    TEXT,
+    kind       TEXT NOT NULL DEFAULT 'boot',
+    ip         TEXT NOT NULL DEFAULT '',
+    region     TEXT NOT NULL DEFAULT '',
+    country    TEXT NOT NULL DEFAULT '',
+    lat        REAL,
+    lon        REAL,
+    accuracy   REAL,
+    changed    TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_signals_did ON signals(did, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS devices (
     id           TEXT PRIMARY KEY,
@@ -208,6 +242,7 @@ class Store:
             "certificate_id": "TEXT",
             "verify_claims": "TEXT",
             "trust": "TEXT NOT NULL DEFAULT 'managed'",
+            "allowed_regions": "TEXT NOT NULL DEFAULT ''",
         }
         for column, ddl in additions.items():
             if column not in app_columns:
@@ -215,6 +250,32 @@ class Store:
                     self.conn.execute(f"ALTER TABLE apps ADD COLUMN {column} {ddl}")
                 except sqlite3.Error:
                     pass
+        # 老账户补全设备信息：只在缺少 installations 记录时补，绝不改动既有账户数据
+        try:
+            legacy = self._all(
+                "SELECT u.id AS uid, u.created_at FROM users u"
+                " WHERE NOT EXISTS (SELECT 1 FROM installations i WHERE i.user_id = u.id)"
+            )
+            for row in legacy:
+                session = self._one(
+                    "SELECT ip, ua, created_at FROM sessions WHERE user_id=?"
+                    " ORDER BY created_at DESC LIMIT 1", (row["uid"],)
+                ) or {}
+                ts = int(session.get("created_at") or row["created_at"] or now())
+                did = "ydi_legacy_" + str(row["uid"])[:10]
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO installations(did, user_id, first_seen, last_seen, last_ip, ua)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (did, row["uid"], ts, ts, session.get("ip") or "", session.get("ua") or ""),
+                )
+                self.conn.execute(
+                    "INSERT INTO signals(id, did, user_id, kind, ip, changed, created_at)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (new_id(), did, row["uid"], "backfill", session.get("ip") or "", "", ts),
+                )
+        except sqlite3.Error:
+            pass
+
         # 给历史应用补发应用码
         for row in self._all("SELECT app_id FROM apps WHERE public_code IS NULL"):
             try:
@@ -597,6 +658,80 @@ class Store:
 
     def touch_app(self, app_id: str) -> None:
         self._exec("UPDATE apps SET last_used_at=? WHERE app_id=?", (now(), app_id))
+
+    # ------------------------------------------------------------------ 设备实例与信号
+    def upsert_installation(self, did: str, user_id: str | None, ip: str, ua: str) -> dict:
+        ts = now()
+        row = self._one("SELECT * FROM installations WHERE did=?", (did,))
+        if row:
+            self._exec(
+                "UPDATE installations SET last_seen=?, last_ip=?, user_id=COALESCE(?, user_id), ua=? WHERE did=?",
+                (ts, ip, user_id, ua[:300], did),
+            )
+        else:
+            self._exec(
+                "INSERT INTO installations(did, user_id, first_seen, last_seen, last_ip, ua)"
+                " VALUES(?,?,?,?,?,?)",
+                (did, user_id, ts, ts, ip, ua[:300]),
+            )
+        return self._one("SELECT * FROM installations WHERE did=?", (did,)) or {}
+
+    def installation(self, did: str) -> dict | None:
+        return self._one("SELECT * FROM installations WHERE did=?", (did,))
+
+    def record_signal(self, did: str, user_id: str | None, kind: str, ip: str, region: str,
+                      country: str, lat, lon, accuracy, changed: list[str]) -> dict:
+        ts = now()
+        row = self._one("SELECT * FROM installations WHERE did=?", (did,))
+        if not row:
+            row = self.upsert_installation(did, user_id, ip, "")
+        self._exec(
+            "UPDATE installations SET last_seen=?, last_ip=?, last_region=?, last_country=?,"
+            " last_lat=?, last_lon=?, last_accuracy=?, user_id=COALESCE(?, user_id) WHERE did=?",
+            (ts, ip, region, country, lat, lon, accuracy, user_id, did),
+        )
+        self._exec(
+            "INSERT INTO signals(id, did, user_id, kind, ip, region, country, lat, lon, accuracy, changed, created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new_id(), did, user_id, kind, ip, region, country, lat, lon, accuracy,
+             json.dumps(changed, ensure_ascii=False), ts),
+        )
+        self._exec("DELETE FROM signals WHERE did=? AND id NOT IN (SELECT id FROM signals WHERE did=? ORDER BY created_at DESC LIMIT 200)",
+                   (did, did))
+        return self._one("SELECT * FROM installations WHERE did=?", (did,)) or row
+
+    def last_signal(self, did: str) -> dict | None:
+        return self._one("SELECT * FROM signals WHERE did=? ORDER BY created_at DESC LIMIT 1", (did,))
+
+    def bump_strike(self, did: str, reason: str) -> dict:
+        self._exec("UPDATE installations SET strikes=strikes+1 WHERE did=?", (did,))
+        row = self.installation(did) or {}
+        if int(row.get("strikes") or 0) >= 3 and not row.get("locked_at"):
+            self._exec(
+                "UPDATE installations SET locked_at=?, lock_reason=? WHERE did=?",
+                (now(), reason[:200] or "多次封号请求", did),
+            )
+            row = self.installation(did) or row
+        return row
+
+    def lock_installation(self, did: str, reason: str) -> None:
+        self._exec("UPDATE installations SET locked_at=?, lock_reason=? WHERE did=?",
+                   (now(), reason[:200], did))
+
+    def unlock_installation(self, did: str) -> None:
+        self._exec("UPDATE installations SET locked_at=NULL, lock_reason='', strikes=0 WHERE did=?", (did,))
+
+    def list_signals(self, user_id: str, limit: int = 20) -> list[dict]:
+        return self._all(
+            "SELECT * FROM signals WHERE user_id=? ORDER BY created_at DESC LIMIT ?",
+            (user_id, max(1, min(int(limit), 100))),
+        )
+
+    def list_installations(self, user_id: str) -> list[dict]:
+        return self._all("SELECT * FROM installations WHERE user_id=? ORDER BY last_seen DESC", (user_id,))
+
+    def set_app_regions(self, app_id: str, regions: str) -> None:
+        self._exec("UPDATE apps SET allowed_regions=? WHERE app_id=?", (regions[:200], app_id))
 
     # ------------------------------------------------------------------ 受信设备（快捷登录）
     def create_device(self, user_id: str, ttl_seconds: int, ua: str = "") -> tuple[str, dict]:

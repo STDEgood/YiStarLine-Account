@@ -207,10 +207,14 @@
   function accountMenu() {
     const items = `
       ${ddItem({ action: 'go', value: '#/security', label: t('account.menu.profile'), ico: 'user' })}
+      ${ddItem({ action: 'go', value: '#/devices', label: t('account.menu.devices'), ico: 'monitor' })}
+      ${ddItem({ action: 'go', value: '#/apps', label: t('account.menu.apps'), ico: 'link' })}
       ${ddItem({ action: 'go', value: '#/activity', label: t('account.menu.activity'), ico: 'activity' })}
       <div class="dd-sep"></div>
       ${ddItem({ action: 'developer-gate', label: t('account.menu.developer'), ico: 'code' })}
       ${ddItem({ action: 'backup', label: t('account.menu.backup'), ico: 'download' })}
+      ${ddItem({ action: 'go', value: '#/data', label: t('account.menu.data'), ico: 'database' })}
+      ${ddItem({ action: 'go', value: '#/about', label: t('account.menu.about'), ico: 'info' })}
       <div class="dd-sep"></div>
       ${ddItem({ action: 'logout', label: t('common.logout'), ico: 'logout', danger: true })}`;
     return dd('account', icon('more', 15), items);
@@ -805,7 +809,17 @@
             <div class="kv-row"><span class="k">${esc(t('dash.account.email'))}</span><span class="v">${esc(user.email || t('common.notSet'))}</span></div>
             <div class="kv-row"><span class="k">${esc(t('dash.account.created'))}</span><span class="v">${fmtDay(user.created_at)}</span></div>
             <div class="kv-row"><span class="k">${esc(t('dash.account.lastLogin'))}</span><span class="v">${relTime((sessions.items[0] || {}).last_seen_at)}</span></div>
-            <div class="kv-row"><span class="k">${esc(t('dash.account.status'))}</span><span class="v"><span class="badge ok">${esc(t('dash.account.active'))}</span></span></div>
+            <div class="kv-row"><span class="k">${esc(t('dash.account.region'))}</span><span class="v">${
+          S.device && (S.device.country || S.device.region)
+            ? esc([S.device.country, S.device.region].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · '))
+            : '—'}</span></div>
+        <div class="kv-row"><span class="k">${esc(t('dash.account.ip'))}</span><span class="v mono">${esc((S.device && S.device.ip) || '—')}</span></div>
+        <div class="kv-row"><span class="k">${esc(t('dash.account.coords'))}</span><span class="v mono">${
+          S.device && S.device.lat != null && S.device.lon != null
+            ? `${Number(S.device.lat).toFixed(4)}, ${Number(S.device.lon).toFixed(4)}`
+            : `<span class="dim">${esc(t('dash.account.coordsUnknown'))}</span>`}</span></div>
+        <div class="kv-row"><span class="k">${esc(t('dash.account.strikes'))}</span><span class="v">${num((S.device && S.device.strikes) || 0)} / 3</span></div>
+        <div class="kv-row"><span class="k">${esc(t('dash.account.status'))}</span><span class="v"><span class="badge ok">${esc(t('dash.account.active'))}</span></span></div>
           </div>
         </section>
 
@@ -909,6 +923,12 @@
   /* ------------------------------ viewDevices */
   async function viewDevices() {
     const sessions = await api('/api/sessions').catch(() => ({ items: [] }));
+    const devices = await api('/api/device/list').catch(() => ({ items: [] }));
+    const signals = await api('/api/device/signals?limit=12').catch(() => ({ items: [] }));
+    const currentDevice = (devices.items || []).find((item) => item.current) || (devices.items || [])[0] || {};
+    const coordsText = (currentDevice.lat != null && currentDevice.lon != null)
+      ? `${Number(currentDevice.lat).toFixed(4)}, ${Number(currentDevice.lon).toFixed(4)}`
+      : '—';
     S.counts.sessions = (sessions.items || []).length;
     const rows = (sessions.items || []).map((item) => `<tr>
       <td>
@@ -928,7 +948,77 @@
         ? '<span class="dim">—</span>'
         : `<button class="btn btn-sm btn-outline-danger" data-act="revoke-session" data-id="${esc(item.id)}">${esc(t('dev.revoke'))}</button>`}</td>
     </tr>`).join('');
+    const deviceRows = (devices.items || []).map((item) => `<tr>
+      <td>
+        <div class="row" style="flex-wrap:nowrap;gap:9px">
+          <span class="event-dot ${item.locked ? 'warn' : 'ok'}">${icon('monitor', 12)}</span>
+          <div>
+            <strong class="mono" style="font-size:11px">${esc((item.did || '').replace('ydi_', '').slice(0, 10))}</strong>
+            ${item.current ? `<span class="badge accent" style="margin-left:6px">${esc(t('dev.current'))}</span>` : ''}
+            <div class="dim" style="font-size:10.5px">${esc(item.ip || '—')}</div>
+          </div>
+        </div>
+      </td>
+      <td>${item.region ? `<span class="badge accent">${esc(item.region)}</span>` : '<span class="dim">—</span>'}</td>
+      <td class="mono nowrap" style="font-size:11px">${item.lat != null && item.lon != null
+        ? `${Number(item.lat).toFixed(3)}, ${Number(item.lon).toFixed(3)}`
+        : '<span class="dim">—</span>'}</td>
+      <td class="dim nowrap">${relTime(item.last_seen)}</td>
+      <td class="nowrap">${item.strikes ? `<span class="badge warn">${num(item.strikes)} / 3</span>` : '<span class="dim">0</span>'}</td>
+      <td class="nowrap">${item.locked
+        ? `<span class="badge bad">${esc(t('dev.locked'))}</span>`
+        : `<span class="badge ok">${esc(t('dev.normal'))}</span>`}</td>
+    </tr>`).join('');
+
+    const signalRows = (signals.items || []).map((item) => {
+      let flags = [];
+      try {
+        const parsed = JSON.parse(item.changed || '[]');
+        if (Array.isArray(parsed)) flags = parsed;
+      } catch (err) {
+        flags = String(item.changed || '').split(',').filter(Boolean);
+      }
+      const flagHtml = flags.map((flag) => `<span class="badge warn">${esc(t('dev.changed.' + flag) || flag)}</span>`).join(' ');
+      return `<div class="list-item">
+        <span class="event-dot ${item.current ? 'accent' : ''}">${icon('activity', 12)}</span>
+        <div class="list-main">
+          <strong>${esc(t('dev.kind.' + item.kind) || item.kind)} ${flagHtml}</strong>
+          <span>${fmtDate(item.created_at)} · ${esc(item.region || '—')} · ${esc(item.ip || '—')}${
+            item.lat != null && item.lon != null ? ` · ${Number(item.lat).toFixed(3)}, ${Number(item.lon).toFixed(3)}` : ''
+          }</span>
+        </div>
+        ${item.current ? `<span class="badge accent">${esc(t('dev.current'))}</span>` : ''}
+      </div>`;
+    }).join('');
+
     const body = `
+      <div class="grid grid-4">
+        ${metric(t('dev.summary.region'), currentDevice.region || '—', currentDevice.ip || '')}
+        ${metric(t('dev.summary.coords'), coordsText, currentDevice.accuracy ? `±${Math.round(currentDevice.accuracy)} m` : t('dev.allowLocation'))}
+        ${metric(t('dev.summary.strikes'), `${num(currentDevice.strikes || 0)} / 3`, currentDevice.locked ? t('dev.locked') : t('dev.normal'))}
+        ${metric(t('dev.summary.state'), currentDevice.locked ? t('dev.locked') : t('dev.normal'), relTime(currentDevice.last_seen || 0))}
+      </div>
+      <section class="card flush">
+        <div class="card-head">
+          <div><h3>${esc(t('dev.install.title'))}</h3><p>${esc(t('dev.install.subtitle'))}</p></div>
+          ${currentDevice.lat == null
+            ? `<button class="btn btn-sm" data-act="allow-location">${icon('globe', 12)}${esc(t('dev.allowLocation'))}</button>`
+            : ''}
+        </div>
+        ${deviceRows ? `<div class="table-wrap"><table class="table">
+          <thead><tr>
+            <th>${esc(t('dev.install.col.device'))}</th><th>${esc(t('dev.install.col.region'))}</th>
+            <th>${esc(t('dev.install.col.coords'))}</th><th>${esc(t('dev.install.col.seen'))}</th>
+            <th>${esc(t('dev.install.col.strikes'))}</th><th>${esc(t('dev.install.col.state'))}</th>
+          </tr></thead><tbody>${deviceRows}</tbody>
+        </table></div>` : `<div class="card-body"><p class="dim">${esc(t('dev.install.empty'))}</p></div>`}
+      </section>
+      <section class="card flush">
+        <div class="card-head">
+          <div><h3>${esc(t('dev.signal.title'))}</h3><p>${esc(t('dev.signal.subtitle'))}</p></div>
+        </div>
+        ${signalRows ? `<div class="list">${signalRows}</div>` : `<div class="card-body"><p class="dim">${esc(t('dev.signal.empty'))}</p></div>`}
+      </section>
       <section class="card flush">
         <div class="card-head">
           <div><h3>${esc(t('dev.title'))}</h3><p>${esc(t('dev.subtitle'))}</p></div>
@@ -1097,21 +1187,69 @@
     ['unauthenticated', '401', 'dev.err.unauthorized']
   ];
 
-  async function viewDeveloper() {
+  async function viewDeveloperApps() {
     if (!S.developer) return developerLockedView();
     const data = await api('/api/apps').catch(() => ({ items: [] }));
     const apps = data.items || [];
     S.apps = apps;
-    const apiRows = API_ROWS.map(([method, path, auth, key]) => `<tr>
-      <td><span class="endpoint"><span class="method ${method === 'GET' ? 'get' : ''}">${method}</span>${esc(path)}</span></td>
-      <td class="dim nowrap">${esc(t('dev.api.auth.' + auth))}</td>
-      <td class="muted">${esc(t(key))}</td>
-    </tr>`).join('');
-    const errRows = ERROR_ROWS.map(([code, http, key]) => `<tr>
-      <td class="mono">${esc(code)}</td><td class="dim">${esc(http)}</td><td class="muted">${esc(t(key))}</td>
-    </tr>`).join('');
+    const list = developerAppRows(apps);
+    return shell({
+      title: t('dev.myApps'),
+      subtitle: t('dev.apps.desc'),
+      body: `<section class="card flush">
+        <div class="card-head">
+          <div><h3>${esc(t('dev.apps.title'))}</h3><p>${esc(t('dev.apps.submitHint'))}</p></div>
+          <div class="row" style="gap:8px">
+            <a class="btn btn-sm" href="#/developer">${icon('code', 12)}${esc(t('dev.backToDocs'))}</a>
+            <a class="btn btn-sm btn-primary" href="#/developer/new">${icon('plus', 12)}${esc(t('dev.new.button'))}</a>
+          </div>
+        </div>
+        ${list || `<div style="padding:0 16px 16px"><div class="empty"><strong>${esc(t('dev.apps.title'))}</strong>${esc(t('dev.apps.submitHint'))}</div></div>`}
+      </section>`
+    });
+  }
 
-    const appRows = apps.map((app) => `<div class="card-section" style="display:grid;gap:10px">
+  async function viewDeveloperNew() {
+    return shell({
+      title: t('dev.new.title'),
+      subtitle: t('dev.new.subtitle'),
+      body: `<section class="card">
+        <div class="card-head">
+          <div><h3>${esc(t('dev.new.formTitle'))}</h3><p>${esc(t('dev.new.formDesc'))}</p></div>
+          <a class="btn btn-sm" href="#/developer">${icon('arrow', 12)}${esc(t('dev.new.back'))}</a>
+        </div>
+        <form class="form-grid" data-form="createApp">
+          <div class="grid-2">
+            <div class="field">
+              <label for="app-name">${esc(t('dev.apps.name'))}</label>
+              <input class="input" id="app-name" name="name" maxlength="40" required autofocus>
+            </div>
+            <div class="field">
+              <label for="app-desc">${esc(t('dev.apps.descLabel'))} <span class="hint">${esc(t('common.optional'))}</span></label>
+              <input class="input" id="app-desc" name="description" maxlength="200" placeholder="${esc(t('dev.apps.descPh'))}">
+            </div>
+          </div>
+          <div class="field">
+            <label for="app-uris">${esc(t('dev.apps.redirects'))} <span class="hint">${esc(t('dev.apps.redirectsHint'))}</span></label>
+            <textarea class="textarea" id="app-uris" name="redirect_uris" placeholder="http://127.0.0.1:{port}/sso/callback" required></textarea>
+            <div class="field-hint">${esc(t('dev.apps.redirectsNote'))}</div>
+          </div>
+          <div class="field">
+            <label for="app-regions">${esc(t('dev.regions'))}</label>
+            <input class="input" id="app-regions" name="allowed_regions" placeholder="CN, JP">
+            <div class="field-hint">${esc(t('dev.regionsHint'))}</div>
+          </div>
+          <div class="form-actions">
+            <a class="btn" href="#/developer">${esc(t('common.cancel'))}</a>
+            <button class="btn btn-primary" type="submit">${icon('plus', 13)}${esc(t('dev.apps.submit'))}</button>
+          </div>
+        </form>
+      </section>`
+    });
+  }
+
+  function developerAppRows(apps) {
+    return apps.map((app) => `<div class="card-section" style="display:grid;gap:10px">
       <div class="row-between">
         <div class="row" style="gap:9px;flex-wrap:nowrap">
           ${avatar(app.name)}
@@ -1157,7 +1295,24 @@
         <div class="kv-row"><span class="k">${esc(t('dev.app.redirects'))}</span><span class="v">${(app.redirect_uris || []).map((uri) => `<span class="mono">${esc(uri)}</span>`).join('<br>') || esc(t('dev.app.noRedirects'))}</span></div>
         <div class="kv-row"><span class="k">${esc(t('dev.app.lastUsed'))}</span><span class="v">${app.last_used_at ? relTime(app.last_used_at) : esc(t('common.neverUsed'))}</span></div>
       </div>
-    </div>`).join('');
+    </div>`, '').join('');
+  }
+
+  async function viewDeveloper() {
+    if (!S.developer) return developerLockedView();
+    const data = await api('/api/apps').catch(() => ({ items: [] }));
+    const apps = data.items || [];
+    S.apps = apps;
+    const apiRows = API_ROWS.map(([method, path, auth, key]) => `<tr>
+      <td><span class="endpoint"><span class="method ${method === 'GET' ? 'get' : ''}">${method}</span>${esc(path)}</span></td>
+      <td class="dim nowrap">${esc(t('dev.api.auth.' + auth))}</td>
+      <td class="muted">${esc(t(key))}</td>
+    </tr>`).join('');
+    const errRows = ERROR_ROWS.map(([code, http, key]) => `<tr>
+      <td class="mono">${esc(code)}</td><td class="dim">${esc(http)}</td><td class="muted">${esc(t(key))}</td>
+    </tr>`).join('');
+
+    const appRows = developerAppRows(apps);
 
     const snippetTabs = Object.keys(window.YL_SNIPPETS).map((key, index) =>
       `<button class="code-tab${index === 0 ? ' active' : ''}" data-act="snippet" data-lang="${esc(key)}">${esc(window.YL_SNIPPETS[key].label)}</button>`
@@ -1226,34 +1381,21 @@
         <div class="alert" style="margin-top:12px">${icon('info')}<div>${esc(t('dev.sdk.note'))}</div></div>
       </section>
 
-      <section class="card flush">
+      <section class="card">
         <div class="card-head">
           <div><h3>${esc(t('dev.apps.title'))}</h3><p>${esc(t('dev.apps.desc'))}</p></div>
-          <a class="btn btn-sm" href="/docs/integration.md" target="_blank" rel="noopener">${icon('external', 12)}${esc(t('dev.docs'))}</a>
+          <div class="row" style="gap:8px">
+            <a class="btn btn-sm" href="#/developer/apps">${icon('link', 12)}${esc(t('dev.myApps'))} (${num(apps.length)})</a>
+            <a class="btn btn-sm btn-primary" href="#/developer/new">${icon('plus', 12)}${esc(t('dev.new.button'))}</a>
+          </div>
         </div>
-        ${appRows || `<div style="padding:0 16px 16px"><div class="empty"><strong>${esc(t('dev.apps.title'))}</strong>${esc(t('dev.apps.submitHint'))}</div></div>`}
       </section>
 
       <section class="card">
-        <div class="card-head"><div><h3>${esc(t('dev.apps.create'))}</h3><p>${esc(t('dev.apps.submitHint'))}</p></div>${icon('plus')}</div>
-        <form class="form-grid" data-form="createApp">
-          <div class="grid-2">
-            <div class="field">
-              <label for="app-name">${esc(t('dev.apps.name'))}</label>
-              <input class="input" id="app-name" name="name" maxlength="40" required>
-            </div>
-            <div class="field">
-              <label for="app-desc">${esc(t('dev.apps.descLabel'))} <span class="hint">${esc(t('common.optional'))}</span></label>
-              <input class="input" id="app-desc" name="description" maxlength="200" placeholder="${esc(t('dev.apps.descPh'))}">
-            </div>
-          </div>
-          <div class="field">
-            <label for="app-uris">${esc(t('dev.apps.redirects'))} <span class="hint">${esc(t('dev.apps.redirectsHint'))}</span></label>
-            <textarea class="textarea" id="app-uris" name="redirect_uris" placeholder="http://127.0.0.1:{port}/sso/callback" required></textarea>
-            <span class="hint">${esc(t('dev.apps.redirectsNote'))}</span>
-          </div>
-          <div class="form-actions"><button class="btn btn-primary" type="submit">${icon('plus', 13)}${esc(t('dev.apps.submit'))}</button></div>
-        </form>
+        <div class="card-head">
+          <div><h3>${esc(t('dev.new.title'))}</h3><p>${esc(t('dev.new.desc'))}</p></div>
+          <a class="btn btn-primary btn-sm" href="#/developer/new">${icon('plus', 12)}${esc(t('dev.new.button'))}</a>
+        </div>
       </section>
 
       <section class="card">
@@ -1329,7 +1471,35 @@
     const system = await api('/api/system').catch(() => null);
     S.system = system;
     const info = system || {};
+    const drive = await api('/api/system/datadrive').catch(() => null);
+    const savesPath = (() => {
+      const base = (drive && drive.target) || '';
+      if (/[\\/]Account$/.test(base)) {
+        return base.replace(/Account$/, 'saves');
+      }
+      return base.replace(/[\\/]+$/, '') + '\\saves';
+    })();
+    const driveHtml = drive ? `<section class="card">
+        <div class="card-head">
+          <div><h3>${esc(t('drive.section'))}</h3><p>${esc(t('drive.sectionDesc'))}</p></div>
+          ${drive.is_link
+            ? `<span class="badge ok">${esc(t('drive.status.on'))}</span>`
+            : `<span class="badge warn">${esc(t('drive.status.off'))}</span>`}
+        </div>
+        <div class="kv">
+          <div class="kv-row"><span class="k">${esc(t('drive.path'))}</span><span class="v mono">${esc(drive.path || '')}</span></div>
+          <div class="kv-row"><span class="k">${esc(t('drive.target'))}</span><span class="v mono">${esc(drive.target || '')}</span></div>
+          <div class="kv-row"><span class="k">${esc(t('drive.saves'))}</span><span class="v mono">${esc(savesPath)}</span></div>
+        </div>
+        <div class="form-actions" style="margin-top:14px">
+          ${drive.is_link
+            ? `<button class="btn" data-act="drive-setup" data-mode="relink">${esc(t('drive.relink'))}</button>`
+            : `<button class="btn btn-primary" data-act="drive-setup" data-mode="${(drive.candidates || []).length ? 'auto' : 'create'}">${esc(t('drive.enableNow'))}</button>`}
+          <button class="btn" data-act="open-folder" data-target="datadrive">${icon('external', 12)}${esc(t('drive.log'))}</button>
+        </div>
+      </section>` : '';
     const body = `
+      ${driveHtml}
       <div class="grid-2">
         <section class="card">
           <div class="card-head"><div><h3>${esc(t('data.dir.title'))}</h3><p>${esc(t('data.dir.desc'))}</p></div>${icon('database')}</div>
@@ -1546,6 +1716,11 @@
     const { path, params } = parseHash();
     S.route = path;
     const app = $('#app');
+    if (S.deviceLocked) {
+      app.innerHTML = deviceLockView();
+      document.title = `${t('device.lockTitle')} · ${t('app.name')}`;
+      return;
+    }
     if (document.body.classList.contains('m-sheet-open')) {
       const root = document.getElementById('modal-root');
       if (root) root.innerHTML = '';
@@ -1599,6 +1774,12 @@
     } else if (path === '/apps') {
       html = await viewApps();
       document.title = `${t('apps.title')} · ${t('app.name')}`;
+    } else if (path === '/developer/apps') {
+      html = await viewDeveloperApps();
+      document.title = `${t('dev.myApps')} · ${t('app.name')}`;
+    } else if (path === '/developer/new') {
+      html = await viewDeveloperNew();
+      document.title = `${t('dev.new.title')} · ${t('app.name')}`;
     } else if (path === '/developer') {
       html = await viewDeveloper();
       document.title = `${t('dev.devTitle')} · ${t('app.name')}`;
@@ -1769,13 +1950,18 @@
         body: {
           name: String(fd.get('name') || '').trim(),
           description: String(fd.get('description') || '').trim(),
-          redirect_uris: String(fd.get('redirect_uris') || '')
+          redirect_uris: String(fd.get('redirect_uris') || ''),
+          allowed_regions: String(fd.get('allowed_regions') || '').trim()
         }
       });
       form.reset();
       toast(t('toast.appCreated'));
       showSecret(data.app.app_id, data.app_secret, data.app.name);
-      render();
+      if (S.route === '/developer/new') {
+        location.hash = '#/developer';
+      } else {
+        render();
+      }
     },
 
     async editApp(form, fd) {
@@ -1785,12 +1971,31 @@
         body: {
           name: String(fd.get('name') || '').trim(),
           description: String(fd.get('description') || '').trim(),
-          redirect_uris: String(fd.get('redirect_uris') || '')
+          redirect_uris: String(fd.get('redirect_uris') || ''),
+          allowed_regions: String(fd.get('allowed_regions') || '').trim()
         }
       });
       closeModal();
       toast(t('toast.appUpdated'));
       render();
+    },
+
+    async unlock(form, fd) {
+      try {
+        await api('/api/device/unlock', {
+          method: 'POST',
+          body: {
+            username: String(fd.get('username') || '').trim(),
+            password: String(fd.get('password') || '')
+          }
+        });
+        S.deviceLocked = null;
+        toast(t('device.unlocked'));
+        await checkDevice();
+        render();
+      } catch (err) {
+        toast(err.message || t('device.unlockFailed'), 'bad');
+      }
     },
 
     async protect(form, fd) {
@@ -1900,6 +2105,54 @@
     'login-back'() {
       S.loginStep = 'choose';
       render();
+    },
+    'allow-location'() {
+      requestLocation();
+    },
+    'geo-allow'() {
+      setGeoChoice('allow');
+      closeModal();
+      requestLocation();
+      setTimeout(() => maybeAskDrive(), 1200);
+    },
+    'geo-deny'() {
+      setGeoChoice('deny');
+      closeModal();
+      toast(t('geo.laterSaved'));
+      setTimeout(() => maybeAskDrive(), 400);
+    },
+    async 'drive-enable'() {
+      setDriveChoice('allow');
+      closeModal();
+      try {
+        const info = await api('/api/system/datadrive');
+        const mode = (info.candidates || []).length ? 'auto' : 'create';
+        const res = await api('/api/system/datadrive/setup', {
+          method: 'POST',
+          body: { mode, size_gb: 20 }
+        });
+        toast(res.message || t('drive.started'));
+        setTimeout(() => render(), 1500);
+      } catch (err) {
+        toast(err.message || t('drive.failed'), 'bad');
+      }
+    },
+    'drive-later'() {
+      setDriveChoice('deny');
+      closeModal();
+      toast(t('drive.laterSaved'));
+    },
+    async 'drive-setup'(btn) {
+      const mode = btn.dataset.mode || 'auto';
+      try {
+        const res = await api('/api/system/datadrive/setup', {
+          method: 'POST',
+          body: { mode, size_gb: 20 }
+        });
+        toast(res.message || t('drive.started'));
+      } catch (err) {
+        toast(err.message || t('drive.failed'), 'bad');
+      }
     },
     'm-more'() {
       const root = document.getElementById('modal-root');
@@ -2077,6 +2330,9 @@
             <input class="input" id="edit-desc" name="description" value="${esc(app.description || '')}" maxlength="200"></div>
           <div class="field"><label for="edit-uris">${esc(t('dev.apps.redirects'))}</label>
             <textarea class="textarea" id="edit-uris" name="redirect_uris" required>${esc((app.redirect_uris || []).join('\n'))}</textarea></div>
+          <div class="field"><label for="edit-regions">${esc(t('dev.regions'))}</label>
+            <input class="input" id="edit-regions" name="allowed_regions" value="${esc(app.allowed_regions || '')}" placeholder="CN, JP">
+            <div class="field-hint">${esc(t('dev.regionsHint'))}</div></div>
           <div class="modal-actions">
             <button type="button" class="btn" data-act="close-modal">${esc(t('common.cancel'))}</button>
             <button type="submit" class="btn btn-primary">${esc(t('common.save'))}</button>
@@ -2305,6 +2561,188 @@
   });
 
   /* ------------------------------ boot */
+  /* ---------------------------------------------------------- 设备信号（地区 / 经纬度 / IP） */
+  function localeRegion() {
+    const tag = String(navigator.language || '').split('-');
+    return tag.length > 1 ? tag[1].toUpperCase() : '';
+  }
+
+  function geoChoice() {
+    try {
+      return localStorage.getItem('yl-geo');
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function setGeoChoice(value) {
+    try {
+      localStorage.setItem('yl-geo', value);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  function driveChoice() {
+    try {
+      return localStorage.getItem('yl-drive');
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function setDriveChoice(value) {
+    try {
+      localStorage.setItem('yl-drive', value);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  async function askDriveConsent() {
+    let info = null;
+    try {
+      info = await api('/api/system/datadrive');
+    } catch (err) {
+      return;
+    }
+    if (!info || info.is_link) {
+      return;
+    }
+    const hasOther = (info.candidates || []).length > 0;
+    openModal(`<h3>${esc(t('drive.title'))}</h3>
+      <p class="modal-sub">${esc(t('drive.desc'))}</p>
+      <div class="alert accent">${icon('database')}<div>${esc(hasOther ? t('drive.moveHint') : t('drive.createHint', { gb: 20 }))}</div></div>
+      <div class="modal-actions">
+        <button class="btn" data-act="drive-later">${esc(t('drive.later'))}</button>
+        <button class="btn btn-primary" data-act="drive-enable">${esc(t('drive.enable'))}</button>
+      </div>`);
+  }
+
+  async function maybeAskDrive() {
+    if (driveChoice() !== null || !S.user) {
+      return;
+    }
+    await askDriveConsent();
+  }
+
+  function askGeoConsent() {
+    openModal(`<h3>${esc(t('geo.title'))}</h3>
+      <p class="modal-sub">${esc(t('geo.desc'))}</p>
+      <div class="alert accent">${icon('globe')}<div>${esc(t('geo.scope'))}</div></div>
+      <div class="modal-actions">
+        <button class="btn" data-act="geo-deny">${esc(t('geo.later'))}</button>
+        <button class="btn btn-primary" data-act="geo-allow">${esc(t('geo.allow'))}</button>
+      </div>`);
+  }
+
+  function geoErrorMessage(err) {
+    const code = err && err.code;
+    if (code === 1) return t('geo.denied');
+    if (code === 2) return t('geo.unavailable');
+    if (code === 3) return t('geo.timeout');
+    return t('geo.denied');
+  }
+
+  async function requestLocation() {
+    if (geoChoice() !== 'allow') {
+      askGeoConsent();
+      return false;
+    }
+    try {
+      await geolocate();
+      await reportDeviceSignal('manual');
+      toast(t('dev.locationSaved'));
+      render();
+      return true;
+    } catch (err) {
+      toast(geoErrorMessage(err), 'bad');
+      return false;
+    }
+  }
+
+  function geolocate() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('unsupported'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve(pos.coords),
+        (err) => reject(err),
+        { timeout: 6000, maximumAge: 300000, enableHighAccuracy: false }
+      );
+    });
+  }
+
+  async function checkDevice() {
+    try {
+      const state = await api('/api/device/state');
+      S.device = state.device || null;
+      S.deviceLocked = !!(state.device && state.device.locked) ? state.device : null;
+    } catch (err) {
+      /* 忽略：旧版服务端没有该接口 */
+    }
+  }
+
+  async function reportDeviceSignal(kind) {
+    let coords = null;
+    if (geoChoice() === 'allow') {
+      try {
+        coords = await geolocate();
+      } catch (err) {
+        coords = null;
+      }
+    }
+    const body = { kind: kind || 'boot', region: localeRegion() };
+    if (coords) {
+      body.lat = coords.latitude;
+      body.lon = coords.longitude;
+      body.accuracy = coords.accuracy;
+    }
+    try {
+      const data = await api('/api/device/signal', { method: 'POST', body });
+      S.device = data.device || S.device;
+      if (data.device && data.device.locked) {
+        S.deviceLocked = data.device;
+        render();
+        return;
+      }
+      if (Array.isArray(data.changed) && data.changed.length) {
+        toast(t('device.changed'), 'warn');
+        await checkDevice();
+        render();
+      }
+    } catch (err) {
+      /* 静默：离线或旧版服务端 */
+    }
+  }
+
+  function deviceLockView() {
+    const info = S.deviceLocked || {};
+    return `<div class="auth"><aside class="auth-brand"><div class="auth-wordmark">
+        <span class="brand-mark xl">${esc(t('app.mark'))}</span>
+        <h1>${esc(t('app.brand'))}</h1>
+        <p>${esc(t('app.full'))}</p>
+      </div></aside>
+      <main class="auth-panel"><div class="auth-tools">${langDropdown()}${themeDropdown(true)}</div>
+      <section class="auth-card">
+        <h2>${esc(t('device.lockTitle'))}</h2>
+        <p class="card-sub">${esc(t('device.lockDesc'))}</p>
+        ${info.locked_reason ? `<div class="alert warn">${icon('shield')}<div>${esc(info.locked_reason)}</div></div>` : ''}
+        <div class="kv"><div class="kv-row"><span class="k">${esc(t('device.strikes'))}</span><span class="v">${num(info.strikes || 0)} / 3</span></div></div>
+        <form class="auth-form" data-form="unlock" style="margin-top:14px">
+          <div class="field"><label for="unlock-user">${esc(t('auth.login.username'))}</label>
+            <input class="input" id="unlock-user" name="username" autocomplete="username" required></div>
+          <div class="field"><label for="unlock-pass">${esc(t('device.unlockPh'))}</label>
+            <div class="input-wrap"><input class="input" id="unlock-pass" name="password" type="password" autocomplete="current-password" required>
+            <button type="button" class="peek" data-act="peek" aria-label="show">${icon('eye')}</button></div></div>
+          <button class="btn btn-primary btn-block" type="submit">${esc(t('device.unlock'))}</button>
+        </form>
+        <p class="auth-legal" style="margin-top:14px">${esc(t('device.lockHint'))}</p>
+      </section></main></div>`;
+  }
+
   async function boot() {
     applyThemeMode(themeMode());
     setInterval(() => {
@@ -2329,6 +2767,20 @@
       S.developer = !!info.developer;
     } catch (err) {
       S.user = null;
+    }
+    await checkDevice();
+    if (S.deviceLocked) {
+      render();
+      return;
+    }
+    if (geoChoice() === 'allow') {
+      reportDeviceSignal('boot');
+      setTimeout(() => maybeAskDrive(), 1500);
+    } else if (geoChoice() === null && S.user) {
+      setTimeout(() => askGeoConsent(), 900);
+    } else {
+      reportDeviceSignal('boot');
+      setTimeout(() => maybeAskDrive(), 1200);
     }
     window.addEventListener('hashchange', () => {
       closeDropdowns();

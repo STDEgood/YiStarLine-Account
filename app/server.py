@@ -37,7 +37,7 @@ SECURITY_HEADERS = [
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
-    ("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()"),
+    ("Permissions-Policy", "geolocation=(self), microphone=(), camera=(), payment=()"),
 ]
 
 MAX_BODY = 2 * 1024 * 1024
@@ -452,7 +452,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         httpd = Server((config.HOST, port), Handler, api, config.WEB_DIR)
         config.write_runtime(port)
-        config.save_config({**cfg, "port": port})
+        # 只有显式 --port 才写回配置；端口回退不应永久改变默认端口，
+        # 否则 8600 恢复空闲后仍会一直用备用端口，接入方全部失效。
+        if args.port:
+            config.save_config({**cfg, "port": port})
 
         threading.Thread(target=purge_loop, args=(store, stop_event), daemon=True).start()
 

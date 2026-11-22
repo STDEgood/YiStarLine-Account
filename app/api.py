@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -21,6 +22,7 @@ AUTOSTART_VALUE = "YiStarLineAccount"
 COOKIE = "yl_session"
 DEMO_COOKIE = "yl_demo_token"
 DEVICE_COOKIE = "yl_device"
+DEVICE_ID_COOKIE = "yl_did"
 DEVICE_TTL = 90 * 86400
 
 # 开发者模式需要逐条同意的协议（顺序与前端一致）
@@ -42,6 +44,11 @@ PROTECT_ITEMS = (
 
 # 服务端渲染页面使用的少量文案（按 Accept-Language 选择）
 MESSAGES = {
+    "device_locked": {
+        "zh": ("设备已被锁定", "此设备收到多次封号请求已被锁定。请在管理界面用账户密码解除锁定后重试。"),
+        "en": ("Device locked", "This device was locked after several ban requests. Unlock it with your account password in the manager, then retry."),
+        "ja": ("端末がロックされています", "複数の利用停止リクエストによりこの端末はロックされました。管理画面でパスワードにより解除してください。"),
+    },
     "app_not_found": {
         "zh": ("应用不存在", "该产品尚未在此设备注册接入，请先在“开发者”页面创建应用。"),
         "en": ("Application not found", "This product is not registered on this device. Create an application on the Developers page first."),
@@ -235,6 +242,11 @@ class Api:
         r("POST", r"^/api/auth/register$", self.register)
         r("POST", r"^/api/auth/login$", self.login)
         r("POST", r"^/api/auth/quick$", self.quick_login)
+        r("POST", r"^/api/device/signal$", self.device_signal)
+        r("GET", r"^/api/device/state$", self.device_state)
+        r("GET", r"^/api/device/list$", self.device_list)
+        r("GET", r"^/api/device/signals$", self.device_signals)
+        r("POST", r"^/api/device/unlock$", self.device_unlock)
         r("POST", r"^/api/auth/logout$", self.logout)
         r("POST", r"^/api/auth/password$", self.change_password)
         r("POST", r"^/api/auth/recovery$", self.recovery_probe)
@@ -264,6 +276,8 @@ class Api:
         r("GET", r"^/api/system$", self.system_info)
         r("POST", r"^/api/system/autostart$", self.set_autostart)
         r("POST", r"^/api/system/backup$", self.make_backup)
+        r("GET", r"^/api/system/datadrive$", self.datadrive_status)
+        r("POST", r"^/api/system/datadrive/setup$", self.datadrive_setup)
         r("POST", r"^/api/system/open$", self.open_folder)
         r("POST", r"^/api/system/shutdown$", self.shutdown)
         r("POST", r"^/api/account/delete$", self.delete_account)
@@ -280,6 +294,7 @@ class Api:
         r("POST", r"^/api/v1/logout$", self.v1_logout)
         r("POST", r"^/api/v1/app/verify$", self.v1_app_verify)
         r("GET", r"^/api/v1/apps/lookup$", self.v1_app_lookup)
+        r("POST", r"^/api/v1/app/ban$", self.v1_app_ban)
         # 示例产品
         r("GET", r"^/demo/callback$", self.demo_callback)
         r("GET", r"^/demo/api/me$", self.demo_me)
@@ -288,29 +303,227 @@ class Api:
 
     # ------------------------------------------------------------------ 分发
     def handle(self, req: Request) -> Reply:
+        new_did = None
+        if not req.cookies.get(DEVICE_ID_COOKIE):
+            new_did = "ydi_" + security.new_secret(18)
+            req.cookies[DEVICE_ID_COOKIE] = new_did
         try:
             self._attach_session(req)
             self._check_csrf(req)
-            for method, pattern, handler in self._routes:
-                if method != req.method and not (method == "GET" and req.method == "HEAD"):
-                    continue
-                match = pattern.match(req.path)
-                if match:
-                    return handler(req, *match.groups())
-            if req.path.startswith("/api/"):
-                raise ApiError(404, "not_found", "接口不存在")
-            raise ApiError(404, "not_found", "页面不存在")
+            reply = self._dispatch(req)
         except ApiError as exc:
-            return self._error(exc.status, exc.code, exc.message, req)
+            reply = self._error(exc.status, exc.code, exc.message, req)
         except SSOError as exc:
-            return self._error(exc.status, exc.code, exc.message, req)
+            reply = self._error(exc.status, exc.code, exc.message, req)
         except security.ValidationError as exc:
-            return self._error(400, exc.code, exc.message, req)
-        except Exception as exc:  # pragma: no cover - 兜底
+            reply = self._error(400, exc.code, exc.message, req)
+        except Exception as exc:  # pragma: no cover
             import traceback
 
             traceback.print_exc()
-            return self._error(500, "server_error", f"服务内部错误：{exc}", req)
+            reply = self._error(500, "server_error", f"服务内部错误：{exc}", req)
+        if new_did:
+            reply.headers.append(self._cookie(DEVICE_ID_COOKIE, new_did, 400 * 86400))
+        return reply
+
+    def _dispatch(self, req: Request) -> Reply:
+        for method, pattern, handler in self._routes:
+            if method != req.method and not (method == "GET" and req.method == "HEAD"):
+                continue
+            match = pattern.match(req.path)
+            if match:
+                return handler(req, *match.groups())
+        if req.path.startswith("/api/"):
+            raise ApiError(404, "not_found", "接口不存在")
+        raise ApiError(404, "not_found", "页面不存在")
+
+    # ------------------------------------------------------------------ 设备信号与地区
+    @staticmethod
+    def _region_hint(req: Request) -> str:
+        lang = req.headers.get("accept-language", "").lower()
+        if lang.startswith("zh"):
+            return "CN"
+        if lang.startswith("ja"):
+            return "JP"
+        if lang.startswith("ko"):
+            return "KR"
+        if lang.startswith("en"):
+            return "US"
+        return ""
+
+    def _device_did(self, req: Request) -> str:
+        return req.cookies.get(DEVICE_ID_COOKIE, "")
+
+    def device_signal(self, req: Request) -> Reply:
+        did = self._device_did(req)
+        if not did:
+            raise ApiError(400, "missing_device", "缺少设备标识")
+        data = req.json()
+        user = req.user
+        region = _str(data, "region").strip().upper()[:8] or self._region_hint(req)
+        country = _str(data, "country").strip().upper()[:8]
+        ip = req.ip
+        try:
+            lat = float(data.get("lat")) if data.get("lat") is not None else None
+            lon = float(data.get("lon")) if data.get("lon") is not None else None
+            accuracy = float(data.get("accuracy")) if data.get("accuracy") is not None else None
+        except (TypeError, ValueError):
+            raise ApiError(400, "invalid_location", "经纬度格式不正确")
+        prev = self.store.installation(did) or {}
+        changed: list[str] = []
+        if prev:
+            if prev.get("last_region") and region and prev["last_region"] != region:
+                changed.append("region")
+            if prev.get("last_ip") and ip and prev["last_ip"] != ip:
+                changed.append("ip")
+            if lat is not None and prev.get("last_lat") is not None:
+                if abs(lat - float(prev["last_lat"])) > 0.01 or (
+                        lon is not None and prev.get("last_lon") is not None
+                        and abs(lon - float(prev["last_lon"])) > 0.01):
+                    changed.append("location")
+        row = self.store.record_signal(
+            did, user["id"] if user else None, _str(data, "kind").strip() or "boot",
+            ip, region, country, lat, lon, accuracy, changed,
+        )
+        if changed:
+            self.store.audit(
+                "device_signal_changed", user["id"] if user else None,
+                user["username"] if user else None, None, ip=req.ip, ua=req.ua,
+                detail=",".join(changed),
+            )
+        return json_reply({
+            "ok": True,
+            "changed": changed,
+            "device": {
+                "did": did,
+                "region": row.get("last_region") or "",
+                "ip": row.get("last_ip") or "",
+                "lat": row.get("last_lat"),
+                "lon": row.get("last_lon"),
+                "strikes": int(row.get("strikes") or 0),
+                "locked": bool(row.get("locked_at")),
+                "locked_reason": row.get("lock_reason") or "",
+            },
+        })
+
+    def device_state(self, req: Request) -> Reply:
+        did = self._device_did(req)
+        row = self.store.installation(did) or {}
+        last = self.store.last_signal(did) or {}
+        return json_reply({
+            "ok": True,
+            "device": {
+                "did": did,
+                "region": row.get("last_region") or "",
+                "country": row.get("last_country") or "",
+                "ip": row.get("last_ip") or "",
+                "lat": row.get("last_lat"),
+                "lon": row.get("last_lon"),
+                "strikes": int(row.get("strikes") or 0),
+                "locked": bool(row.get("locked_at")),
+                "locked_reason": row.get("lock_reason") or "",
+            },
+            "last_signal": {
+                "kind": last.get("kind") or "",
+                "created_at": int(last.get("created_at") or 0),
+                "changed": last.get("changed") or "",
+            },
+        })
+
+    def device_unlock(self, req: Request) -> Reply:
+        """锁定设备无法登录，因此这里用「用户名 + 密码」直接解锁，不要求会话。"""
+        data = req.json()
+        did = self._device_did(req)
+        row = self.store.installation(did) or {}
+        if not row.get("locked_at"):
+            return json_reply({"ok": True, "locked": False})
+        user = self.store.get_user_by_username(_str(data, "username").strip())
+        if not user or not self.store.check_password(user, _str(data, "password")):
+            raise ApiError(400, "invalid_credentials", "用户名或密码不正确，无法解除设备锁")
+        if row.get("user_id") and row["user_id"] != user["id"]:
+            raise ApiError(403, "device_owner_mismatch", "该设备不属于此账户")
+        self.store.unlock_installation(did)
+        self.store.audit("device_unlocked", user["id"], user["username"], None, ip=req.ip, ua=req.ua)
+        return json_reply({"ok": True, "locked": False, "username": user["username"]})
+
+    def device_list(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        did = self._device_did(req)
+        items = []
+        for row in self.store.list_installations(user["id"]):
+            items.append({
+                "did": row["did"],
+                "current": row["did"] == did,
+                "region": row.get("last_region") or "",
+                "ip": row.get("last_ip") or "",
+                "lat": row.get("last_lat"),
+                "lon": row.get("last_lon"),
+                "accuracy": row.get("last_accuracy"),
+                "last_seen": int(row.get("last_seen") or 0),
+                "strikes": int(row.get("strikes") or 0),
+                "locked": bool(row.get("locked_at")),
+                "locked_reason": row.get("lock_reason") or "",
+            })
+        return json_reply({"ok": True, "items": items})
+
+    def device_signals(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        did = self._device_did(req)
+        try:
+            limit = int(req.arg("limit", "20"))
+        except ValueError:
+            limit = 20
+        items = []
+        for row in self.store.list_signals(user["id"], limit):
+            items.append({
+                "did": row["did"],
+                "current": row["did"] == did,
+                "kind": row.get("kind") or "",
+                "region": row.get("region") or "",
+                "ip": row.get("ip") or "",
+                "lat": row.get("lat"),
+                "lon": row.get("lon"),
+                "accuracy": row.get("accuracy"),
+                "changed": row.get("changed") or "",
+                "created_at": int(row.get("created_at") or 0),
+            })
+        return json_reply({"ok": True, "items": items})
+
+    def v1_app_ban(self, req: Request) -> Reply:
+        """接入产品发起的封号请求：累计 3 次锁定该用户的当前设备。"""
+        data = req.json()
+        app_id, secret = self._client_credentials(data)
+        app = self.engine.authenticate_app(app_id, secret)
+        if (app.get("trust") or "managed") != "managed":
+            raise ApiError(403, "app_not_allowed", "只有已登记密钥的应用可以发起封号请求")
+        username = _str(data, "username").strip()
+        user = self.store.get_user_by_username(username) if username else None
+        if not user:
+            raise ApiError(404, "user_not_found", "没有找到该用户")
+        did = _str(data, "did").strip()
+        if not did:
+            rows = self.store.list_installations(user["id"])
+            did = rows[0]["did"] if rows else ""
+        if not did:
+            raise ApiError(400, "no_device", "该用户还没有可锁定的设备")
+        reason = _str(data, "reason").strip()[:120] or "产品封号请求"
+        row = self.store.bump_strike(did, reason)
+        locked = bool(row.get("locked_at"))
+        self.store.audit(
+            "app_ban", user["id"], user["username"], app["app_id"], ip=req.ip, ua=req.ua,
+            detail=f"{reason} ×{int(row.get('strikes') or 0)}",
+        )
+        if locked:
+            self.store.revoke_all_sessions(user["id"])
+            self.store.revoke_tokens_for_app(user["id"], app["app_id"])
+            self.store.audit("device_locked", user["id"], user["username"], app["app_id"],
+                             ip=req.ip, ua=req.ua, detail=reason)
+        return json_reply({
+            "ok": True,
+            "strikes": int(row.get("strikes") or 0),
+            "locked": locked,
+            "threshold": 3,
+        }, headers=self._cors(req))
 
     def _error(self, status: int, code: str, message: str, req: Request) -> Reply:
         payload = {"error": {"code": code, "message": message}, "ok": False}
@@ -480,7 +693,19 @@ class Api:
             headers,
         )
 
+    def _assert_device_unlocked(self, req: Request) -> None:
+        did = self._device_did(req)
+        if not did:
+            return
+        row = self.store.installation(did) or {}
+        if row.get("locked_at"):
+            raise ApiError(
+                403, "device_locked",
+                "此设备已被锁定：" + (row.get("lock_reason") or "收到 3 次封号请求"),
+            )
+
     def login(self, req: Request) -> Reply:
+        self._assert_device_unlocked(req)
         data = req.json()
         username = _str(data, "username").strip()
         password = _str(data, "password")
@@ -528,6 +753,7 @@ class Api:
         )
 
     def quick_login(self, req: Request) -> Reply:
+        self._assert_device_unlocked(req)
         """本机受信设备的一键快捷登录（Windows / Android 登录页）。"""
         device = self.store.device_by_token(req.cookies.get(DEVICE_COOKIE, ""))
         if not device:
@@ -783,6 +1009,7 @@ class Api:
             "name": app["name"],
             "description": app.get("description") or "",
             "publisher": app.get("publisher_name") or "",
+            "allowed_regions": (app.get("allowed_regions") or "").strip(),
             "redirect_uris": app["redirect_uris"],
             "scopes": app["scopes"],
             "is_demo": bool(app["is_demo"]),
@@ -815,6 +1042,10 @@ class Api:
             name, uris, ["profile"], description,
             publisher_id=user["id"], publisher_name=user["display_name"] or user["username"],
         )
+        regions = _str(data, "allowed_regions").strip().upper()[:200]
+        if regions:
+            self.store.set_app_regions(app["app_id"], regions)
+            app = self.store.get_app(app["app_id"]) or app
         self.store.audit(
             "app_created", user["id"], user["username"], app["app_id"], ip=req.ip, ua=req.ua,
             detail=name,
@@ -834,6 +1065,9 @@ class Api:
         uris = _parse_redirect_list(data.get("redirect_uris", app["redirect_uris"]))
         description = _str(data, "description", app["description"]).strip()[:200]
         updated = self.store.update_app(app_id, name, uris, description)
+        if "allowed_regions" in data:
+            self.store.set_app_regions(app_id, _str(data, "allowed_regions").strip().upper()[:200])
+            updated = self.store.get_app(app_id) or updated
         self.store.audit("app_updated", user["id"], user["username"], app_id, ip=req.ip, ua=req.ua)
         return json_reply({"ok": True, "app": {"name": updated["name"], "redirect_uris": updated["redirect_uris"]}})
 
@@ -1035,6 +1269,79 @@ class Api:
         )
         return json_reply({"ok": True, "enabled": self.autostart_enabled()})
 
+    def _datadrive_info(self) -> dict:
+        root = config.DATA_DIR.parent
+        is_link = False
+        target = str(root)
+        try:
+            is_link = os.path.isjunction(root)
+            if is_link:
+                target = os.path.realpath(root)
+        except (AttributeError, OSError):
+            is_link = False
+        system_drive = (os.environ.get("SystemDrive") or "C:").upper()
+        volumes = []
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            drive = f"{letter}:\\"
+            try:
+                if not os.path.exists(drive):
+                    continue
+                usage = shutil.disk_usage(drive)
+            except OSError:
+                continue
+            volumes.append({
+                "letter": letter,
+                "free_gb": round(usage.free / (1024 ** 3), 1),
+                "total_gb": round(usage.total / (1024 ** 3), 1),
+                "system": f"{letter}:" == system_drive,
+            })
+        candidates = [v for v in volumes if not v["system"] and v["free_gb"] >= 10]
+        return {
+            "path": str(root),
+            "is_link": is_link,
+            "target": target,
+            "system_drive": system_drive,
+            "volumes": volumes,
+            "candidates": candidates,
+            "script": str(config.RUN_DIR / "datadrive.ps1"),
+        }
+
+    def datadrive_status(self, req: Request) -> Reply:
+        self.require_user(req)
+        info = self._datadrive_info()
+        info["ok"] = True
+        info["script_exists"] = os.path.exists(info["script"])
+        return json_reply(info)
+
+    def datadrive_setup(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        data = req.json()
+        mode = _str(data, "mode", "auto").strip().lower()
+        if mode not in ("auto", "create", "relink"):
+            raise ApiError(400, "invalid_mode", "不支持的模式")
+        info = self._datadrive_info()
+        script = info["script"]
+        if not os.path.exists(script):
+            raise ApiError(400, "missing_script", "找不到 run/datadrive.ps1")
+        try:
+            size_gb = int(data.get("size_gb") or 20)
+        except (TypeError, ValueError):
+            size_gb = 20
+        size_gb = max(5, min(size_gb, 200))
+        launcher = os.path.join(os.path.dirname(script), "_elevate.ps1")
+        if not os.path.exists(launcher):
+            raise ApiError(400, "missing_script", "missing run/_elevate.ps1")
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", launcher, "-Mode", mode, "-SizeGB", str(size_gb)],
+            close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.store.audit("datadrive_setup", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                         detail=mode)
+        return json_reply({"ok": True, "started": True, "mode": mode,
+                           "message": "已发起，请在 UAC 窗口确认；日志：data\\datadrive.log"})
+
     def make_backup(self, req: Request) -> Reply:
         user = self.require_user(req)
         target = self.store.backup_to(config.BACKUP_DIR)
@@ -1045,7 +1352,7 @@ class Api:
         self.require_user(req)
         target = _str(req.json(), "target", "data")
         mapping = {"data": config.DATA_DIR, "logs": config.LOG_DIR, "backups": config.BACKUP_DIR,
-                   "root": config.ROOT}
+                   "root": config.ROOT, "datadrive": config.DATA_DIR / "datadrive.log"}
         path = mapping.get(target)
         if not path:
             raise ApiError(400, "invalid_target", "未知的目录")
@@ -1104,6 +1411,23 @@ class Api:
         target = self.engine.match_redirect(app, redirect_uri) if redirect_uri else self.engine.default_redirect(app)
         if not target:
             return self._sso_message(req, "invalid_redirect")
+
+        did = self._device_did(req)
+        installation = self.store.installation(did) or {}
+        if installation.get("locked_at"):
+            return self._sso_message(req, "device_locked")
+        allowed = (app.get("allowed_regions") or "").strip().upper()
+        if allowed and req.user:
+            current = (installation.get("last_region") or self._region_hint(req) or "").upper()
+            allow_list = [item.strip() for item in allowed.replace(";", ",").split(",") if item.strip()]
+            if allow_list and current and current not in allow_list:
+                self.store.audit("region_blocked", req.user["id"], req.user["username"], app["app_id"],
+                                 ip=req.ip, ua=req.ua, detail=current)
+                return redirect(self.engine.build_redirect(target, {
+                    "error": "region_blocked",
+                    "error_description": "当前地区不在该产品允许的范围内",
+                    "state": state,
+                }))
 
         def bail(code: str, message: str) -> Reply:
             return redirect(self.engine.build_redirect(target, {"error": code, "error_description": message, "state": state}))

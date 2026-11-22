@@ -32,7 +32,7 @@ Stop-YauaProcesses
 
 Write-Step 'Copying files...'
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$items = @('app', 'web', 'desktop', 'run', 'integration', 'installer', 'docs', 'README.md', $exeName, "$exeName.config")
+$items = @('app', 'web', 'desktop', 'run', 'integration', 'installer', 'docs', 'runtime', 'README.md', $exeName, "$exeName.config")
 foreach ($item in $items) {
     $src = Join-Path $source $item
     if (Test-Path $src) {

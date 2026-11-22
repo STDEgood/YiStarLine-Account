@@ -4,6 +4,8 @@ setlocal EnableExtensions
 cd /d "%~dp0.."
 
 set "PYCMD="
+if exist "runtime\python\pythonw.exe" set "PYCMD=%CD%\runtime\python\pythonw.exe"
+
 where pythonw.exe >nul 2>nul && set "PYCMD=pythonw.exe"
 if not defined PYCMD where pyw.exe >nul 2>nul && set "PYCMD=pyw.exe -3"
 if not defined PYCMD where python.exe >nul 2>nul && set "PYCMD=python.exe"

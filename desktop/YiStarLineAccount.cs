@@ -179,6 +179,7 @@ namespace YiStarLineAccount
 
         private readonly string _root;
         private readonly string _dataDir;
+        private bool? _geoConsent;
         private readonly string _logDir;
         private WebView2 _web;
         private NotifyIcon _tray;
@@ -386,6 +387,14 @@ namespace YiStarLineAccount
             });
             menu.Items.Add(developer);
 
+            ToolStripMenuItem privacy = new ToolStripMenuItem("位置权限");
+            privacy.DropDown = BuildSubMenuActions(new string[,] {
+                { "位置与设备（查看记录）", "devices" },
+                { "重新询问定位授权", "geo-reset" },
+                { "当前设置", "geo-status" }
+            });
+            menu.Items.Add(privacy);
+
             ToolStripMenuItem data = new ToolStripMenuItem("数据");
             data.DropDown = BuildSubMenuActions(new string[,] {
                 { "打开数据目录", "data" },
@@ -513,6 +522,33 @@ namespace YiStarLineAccount
                 case "docs":
                     OpenExternal(_baseUrl + "/docs/integration.md");
                     break;
+                case "devices":
+                    NavigateTo("#/devices");
+                    break;
+                case "geo-reset":
+                    try { File.Delete(GeoConsentFile()); } catch (Exception) { }
+                    _geoConsent = null;
+                    try
+                    {
+                        _web.CoreWebView2.ExecuteScriptAsync(
+                            "try{localStorage.removeItem('yl-geo');}catch(e){}" +
+                            "if(location.hash!=='#/devices'){location.hash='#/devices';}");
+                    }
+                    catch (Exception) { }
+                    _tray.ShowBalloonTip(2500, "位置权限", "已重置，下次定位会重新询问。", ToolTipIcon.Info);
+                    break;
+                case "geo-status":
+                    string state = "尚未询问";
+                    try
+                    {
+                        if (File.Exists(GeoConsentFile()))
+                        {
+                            state = File.ReadAllText(GeoConsentFile()).Trim() == "allow" ? "已允许" : "已拒绝";
+                        }
+                    }
+                    catch (Exception) { }
+                    _tray.ShowBalloonTip(2500, "位置权限", state, ToolTipIcon.Info);
+                    break;
                 case "data":
                     OpenFolder(_dataDir);
                     break;
@@ -609,6 +645,11 @@ namespace YiStarLineAccount
                 // 默认关闭 GPU，可用环境变量 YAUA_WEBVIEW_ARGS 覆盖。
                 // 仅在需要排查渲染问题时通过环境变量追加参数，默认不干预 GPU
                 string browserArgs = Environment.GetEnvironmentVariable("YAUA_WEBVIEW_ARGS");
+                if (browserArgs == null)
+                {
+                    // 本地应用：界面资源会随更新变化，禁用 HTTP 缓存避免"改了不生效"
+                    browserArgs = "--disable-http-cache";
+                }
                 CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions();
                 if (!string.IsNullOrWhiteSpace(browserArgs))
                 {
@@ -651,6 +692,19 @@ namespace YiStarLineAccount
 
                 await EnsureServerAsync();
                 Log.Write("server ready at " + _baseUrl + " own=" + _ownServer);
+                try
+                {
+                    // 显式把本站的定位权限设为 Allow：否则 Profile 里残留的 Deny 会让
+                    // navigator.geolocation 直接被拒绝，连 PermissionRequested 都不会触发。
+                    await _web.CoreWebView2.Profile.SetPermissionStateAsync(
+                        CoreWebView2PermissionKind.Geolocation, _baseUrl,
+                        CoreWebView2PermissionState.Allow);
+                    Log.Write("geolocation permission preset to Allow for " + _baseUrl);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("preset geolocation permission failed: " + ex.Message);
+                }
                 _web.CoreWebView2.Navigate(_baseUrl);
                 Text = AppTitle;
                 Log.Write("main page navigated");
@@ -719,6 +773,60 @@ namespace YiStarLineAccount
             return list;
         }
 
+        private string GeoConsentFile()
+        {
+            return Path.Combine(_dataDir, "geo-consent.txt");
+        }
+
+        private bool AskGeoConsent()
+        {
+            if (_geoConsent.HasValue)
+            {
+                return _geoConsent.Value;
+            }
+            try
+            {
+                string file = GeoConsentFile();
+                if (File.Exists(file))
+                {
+                    string saved = File.ReadAllText(file).Trim().ToLowerInvariant();
+                    if (saved == "allow" || saved == "deny")
+                    {
+                        _geoConsent = saved == "allow";
+                        return _geoConsent.Value;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 读取失败时按未决定处理
+            }
+            if (Environment.GetEnvironmentVariable("YAUA_NO_GEO_PROMPT") == "1")
+            {
+                _geoConsent = false;
+                return false;
+            }
+            DialogResult answer = MessageBox.Show(
+                this,
+                "允许「YiStarLine Account」使用你的位置吗？\n\n" +
+                "位置只用于记录本次登录的地区与坐标（用于地区限制的产品），" +
+                "保存在本机数据库，不会上传。你可以在托盘菜单「位置权限」里重新授权。",
+                "位置权限",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button1);
+            _geoConsent = answer == DialogResult.Yes;
+            try
+            {
+                File.WriteAllText(GeoConsentFile(), _geoConsent.Value ? "allow" : "deny");
+            }
+            catch (Exception)
+            {
+                // 写入失败不影响本次选择
+            }
+            return _geoConsent.Value;
+        }
+
         private void ConfigureWebView()
         {
             CoreWebView2Settings settings = _web.CoreWebView2.Settings;
@@ -728,6 +836,18 @@ namespace YiStarLineAccount
             settings.IsZoomControlEnabled = false;
             settings.IsBuiltInErrorPageEnabled = false;
             settings.AreBrowserAcceleratorKeysEnabled = false;
+
+            _web.CoreWebView2.PermissionRequested += delegate(object sender, CoreWebView2PermissionRequestedEventArgs args)
+            {
+                // 定位授权由页面内的弹窗负责询问；宿主这里直接放行，
+                // 否则 WebView2 会静默拒绝，用户根本看不到任何询问。
+                if (args.PermissionKind == CoreWebView2PermissionKind.Geolocation)
+                {
+                    Log.Write("geo permission auto-allowed (page handles consent)");
+                    args.Handled = true;
+                    args.State = CoreWebView2PermissionState.Allow;
+                }
+            };
 
             _web.CoreWebView2.ProcessFailed += delegate(object s2, CoreWebView2ProcessFailedEventArgs e2)
             {
@@ -934,9 +1054,14 @@ namespace YiStarLineAccount
             }
         }
 
-        private static string[] PythonCandidates()
+        private string[] PythonCandidates()
         {
             System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>();
+            // 1) 优先使用随包附带的便携运行时（Setup 包里自带，无需用户装 Python）
+            list.Add(Path.Combine(_root, "runtime", "python", "pythonw.exe"));
+            list.Add(Path.Combine(_root, "runtime", "python", "python.exe"));
+
+            // 2) 其次才是系统 PATH 与常见安装位置
             string path = Environment.GetEnvironmentVariable("PATH") ?? "";
             string[] dirs = path.Split(';');
             foreach (string dir in dirs)

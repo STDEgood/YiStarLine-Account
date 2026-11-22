@@ -271,6 +271,27 @@ def main() -> int:
           f"status={passed.status} {passed.text[:120]}")
     check("认证带证书编号", str(protect.get("certificate_id", "")).startswith("YLP-CERT-"))
 
+    # 设备信号：地区 / 经纬度 / IP
+    state = client.get("/api/device/state")
+    did = state.json().get("device", {}).get("did", "")
+    check("设备状态返回设备标识", state.status == 200 and did.startswith("ydi_"), did)
+
+    first_signal = client.post("/api/device/signal", {"kind": "boot", "region": "CN", "lat": 31.23, "lon": 121.47})
+    check("记录设备信号", first_signal.status == 200 and first_signal.json().get("device", {}).get("region") == "CN",
+          f"status={first_signal.status}")
+
+    moved = client.post("/api/device/signal", {"kind": "change", "region": "JP", "lat": 35.68, "lon": 139.69})
+    check("地区变化被检测到", "region" in (moved.json().get("changed") or []),
+          str(moved.json().get("changed")))
+
+    # 地区限制
+    client.patch(f"/api/apps/{app_id}", {"name": "自检产品", "redirect_uris": redirect_uri, "allowed_regions": "CN"})
+    blocked = client.get("/sso/authorize?" + urlencode({
+        "app_id": app_id, "redirect_uri": redirect_uri, "state": "r1"}))
+    check("地区不符时拒绝授权", "region_blocked" in (blocked.header("Location") or ""),
+          (blocked.header("Location") or "")[:100])
+    client.patch(f"/api/apps/{app_id}", {"name": "自检产品", "redirect_uris": redirect_uri, "allowed_regions": ""})
+
     # 首次授权：未登记的应用码直接弹确认页，无需手输
     new_code = "YLP-TEST-9K7M-4Q2X"
     redirect_first = f"{base}/first-use"
@@ -469,6 +490,30 @@ def main() -> int:
     check("退出后会话失效", logout_client.get("/api/auth/session").json().get("user") is None)
 
     # ------------------------------------------------------------ 7
+    # 封号请求：3 次锁定设备
+    ban1 = client.post("/api/v1/app/ban", {"app_id": app_id, "app_secret": app_secret,
+                                           "username": user, "reason": "selftest-1"})
+    check("封号请求计入 1 次", ban1.status == 200 and ban1.json().get("strikes") == 1,
+          f"status={ban1.status} {ban1.text[:80]}")
+    client.post("/api/v1/app/ban", {"app_id": app_id, "app_secret": app_secret,
+                                    "username": user, "reason": "selftest-2"})
+    ban3 = client.post("/api/v1/app/ban", {"app_id": app_id, "app_secret": app_secret,
+                                           "username": user, "reason": "selftest-3"})
+    check("第 3 次封号请求锁定设备",
+          ban3.status == 200 and ban3.json().get("locked") is True,
+          f"status={ban3.status} {ban3.text[:100]}")
+
+    locked_login = client.post("/api/auth/login", {"username": user, "password": password3})
+    check("锁定后无法登录", locked_login.status == 403 and locked_login.json().get("error", {}).get("code") == "device_locked",
+          f"status={locked_login.status}")
+
+    unlock = client.post("/api/device/unlock", {"username": user, "password": password3})
+    check("密码可解除设备锁", unlock.status == 200 and unlock.json().get("locked") is False,
+          f"status={unlock.status}")
+
+    relogin = client.post("/api/auth/login", {"username": user, "password": password3})
+    check("解锁后可重新登录", relogin.status == 200, f"status={relogin.status}")
+
     print("\n[7] 审计日志、令牌作废与账户删除")
     activity = client.get("/api/activity?limit=80")
     events = [item.get("event") for item in activity.json().get("items", [])]
