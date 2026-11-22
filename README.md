@@ -259,3 +259,19 @@ A：授权请求里加 `prompt=none`，已授权时直接回调票据，不弹�
 ---
 
 本程序完全运行在本机，不包含任何遥测或联网上报。
+
+---
+
+## 开源
+
+本项目以 MIT 许可开源：[github.com/STDEgood/YiStarLine-Account](https://github.com/STDEgood/YiStarLine-Account)
+
+仓库里只有源码、文档与截图；账户数据（`data/`）、打包产物（`dist/`、`android/out/`）、
+内置 Python 运行时（`runtime/`，构建时自动下载）和 Android 签名密钥都不入库。
+
+重新打包：
+
+```bat
+installer\build-setup.cmd          :: 生成 Setup.exe 与 zip
+android\build-apk.cmd              :: 生成 Android APK（自动生成签名密钥）
+```
