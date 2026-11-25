@@ -80,7 +80,7 @@ if (-not $NoRegistry) {
     $uninstallScript = Join-Path $InstallDir 'installer\uninstall.ps1'
     $uninstallCmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $uninstallScript + '"'
     Set-ItemProperty -Path $key -Name DisplayName -Value 'YiStarLine Account Unified App'
-    Set-ItemProperty -Path $key -Name DisplayVersion -Value '1.2.0'
+    Set-ItemProperty -Path $key -Name DisplayVersion -Value '1.3.0'
     Set-ItemProperty -Path $key -Name Publisher -Value 'YiStarLine'
     Set-ItemProperty -Path $key -Name InstallLocation -Value $InstallDir
     Set-ItemProperty -Path $key -Name DisplayIcon -Value $installedExe
