@@ -831,6 +831,15 @@
     "sync.waitingFor": "Waiting for the PC to confirm...",
     "sync.expired": "Code expired, please retry",
     "sync.needHost": "Enter the computer LAN address first",
+    "login.remoteBadge": "PC",
+    "login.remoteTitle": "Sign in with a PC account",
+    "login.remoteSub": "The account lives on {host}; the password is verified there.",
+    "login.remoteWarn": "The password travels over the LAN. Use it only on a trusted network.",
+    "login.remoteSubmit": "Sign in as {name}",
+    "login.pairLink": "Use an account from my PC",
+    "login.pairTitle": "Pair with the PC first",
+    "login.pairSub": "On the PC open Data & backup > LAN sync and enter the pairing code shown there.",
+    "login.pairedToast": "Paired - pick an account from the PC",
     "consent.publisher": "Published by {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

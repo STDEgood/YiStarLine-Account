@@ -540,17 +540,20 @@
     const trusted = S.deviceUsername;
     const rows = accounts.map((acc) => {
       const isTrusted = acc.username === trusted;
-      return `<button type="button" class="account-item${isTrusted ? ' trusted' : ''}" data-act="pick-account" data-username="${esc(acc.username)}">
+      const remote = acc.remote ? `${esc(acc.remote.host)}:${Number(acc.remote.port) || 8600}` : '';
+      return `<button type="button" class="account-item${isTrusted ? ' trusted' : ''}" data-act="pick-account" data-username="${esc(acc.username)}"${remote ? ` data-remote="${esc(remote)}"` : ''}>
         ${avatar(acc.display_name || acc.username)}
         <span class="who">
           <strong>${esc(acc.display_name || acc.username)}</strong>
           <span>@${esc(acc.username)} · ${acc.last_login_at ? `${esc(t('login.lastUsed'))} ${relTime(acc.last_login_at)}` : esc(t('login.neverUsed'))}</span>
         </span>
-        ${isTrusted ? `<span class="badge ok">${esc(t('login.quick'))}</span>` : ''}
+        ${remote ? `<span class="badge accent">${esc(t('login.remoteBadge'))}</span>` : ''}
+        ${isTrusted && !remote ? `<span class="badge ok">${esc(t('login.quick'))}</span>` : ''}
         ${icon('arrow', 13, 'arrow')}
       </button>`;
     }).join('');
     return `<div class="account-list">${rows}</div>
+      <button type="button" class="link-btn" data-act="login-pair" style="margin-top:12px">${esc(t('login.pairLink'))}</button>
       ${trusted ? `<div class="alert accent" style="margin-top:14px">${icon('key')}<div>${esc(t('login.quickHint'))}</div></div>` : ''}
       <div class="auth-links" style="margin-top:16px">
         <button type="button" class="link-btn" data-act="login-manual">${esc(t('login.useOther'))}</button>
@@ -2026,6 +2029,42 @@
       render();
     },
 
+    async 'login-pair'(form, fd) {
+      const rawHost = String(fd.get('host') || '').trim();
+      let host = rawHost;
+      let port = 8600;
+      const match = rawHost.match(/^(.*):(\d+)$/);
+      if (match) { host = match[1]; port = Number(match[2]); }
+      await api('/api/sync/link', {
+        method: 'POST',
+        body: { host, port, code: String(fd.get('code') || '').trim() }
+      });
+      closeModal();
+      S.accounts = null;
+      toast(t('login.pairedToast'));
+      render();
+    },
+
+    async 'remote-login'(form, fd) {
+      const res = await api('/api/sync/remote-login', {
+        method: 'POST',
+        body: {
+          host: String(fd.get('host') || ''),
+          port: Number(fd.get('port') || 8600),
+          username: String(fd.get('username') || ''),
+          password: String(fd.get('password') || '')
+        }
+      });
+      closeModal();
+      S.user = res.user;
+      S.accounts = null;
+      S.loginStep = 'choose';
+      toast(t('toast.loggedIn'));
+      location.hash = S.loginNext || '#/dashboard';
+      S.loginNext = '';
+      render();
+    },
+
     async unlock(form, fd) {
       try {
         await api('/api/device/unlock', {
@@ -2114,6 +2153,26 @@
     },
     async 'pick-account'(btn) {
       const username = btn.dataset.username;
+      if (btn.dataset.remote) {
+        const [host, port] = btn.dataset.remote.split(':');
+        const account = (S.accounts || []).find((item) => item.username === username) || {};
+        openModal(`<h3>${esc(t('login.remoteTitle'))}</h3>
+          <p class="modal-sub">${esc(t('login.remoteSub', { host: `${host}:${port}` }))}</p>
+          <form data-form="remote-login">
+            <input type="hidden" name="host" value="${esc(host)}">
+            <input type="hidden" name="port" value="${esc(port || '8600')}">
+            <input type="hidden" name="username" value="${esc(username)}">
+            <div class="field"><label>${esc(t('auth.login.password'))}</label>
+              <div class="input-wrap"><input class="input" id="remote-pass" name="password" type="password" required autofocus></div>
+            </div>
+            <div class="alert warn" style="margin-top:10px">${icon('lock')}<div>${esc(t('login.remoteWarn'))}</div></div>
+            <div class="modal-actions">
+              <button class="btn" type="button" data-act="close-modal">${esc(t('common.cancel'))}</button>
+              <button class="btn btn-primary" type="submit">${esc(t('login.remoteSubmit', { name: account.display_name || username }))}</button>
+            </div>
+          </form>`);
+        return;
+      }
       if (S.deviceUsername && username === S.deviceUsername) {
         await ACTIONS['quick-login'](btn);
         return;
@@ -2123,6 +2182,20 @@
       S.pickedName = account ? (account.display_name || account.username) : username;
       S.loginStep = 'password';
       render();
+    },
+    'login-pair'() {
+      openModal(`<h3>${esc(t('login.pairTitle'))}</h3>
+        <p class="modal-sub">${esc(t('login.pairSub'))}</p>
+        <form data-form="login-pair">
+          <div class="field"><label>${esc(t('sync.host'))}</label>
+            <input class="input" name="host" placeholder="192.168.1.20:8600" required autofocus></div>
+          <div class="field"><label>${esc(t('sync.peerCode'))}</label>
+            <input class="input" name="code" maxlength="6" inputmode="numeric" required></div>
+          <div class="modal-actions">
+            <button class="btn" type="button" data-act="close-modal">${esc(t('common.cancel'))}</button>
+            <button class="btn btn-primary" type="submit">${esc(t('sync.pair'))}</button>
+          </div>
+        </form>`);
     },
     async 'quick-login'() {
       try {

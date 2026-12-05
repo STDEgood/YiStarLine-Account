@@ -830,6 +830,15 @@
     "sync.waitingFor": "PC の確認を待っています…",
     "sync.expired": "コードの有効期限が切れました",
     "sync.needHost": "先に PC の LAN アドレスを入力してください",
+    "login.remoteBadge": "PC",
+    "login.remoteTitle": "PC のアカウントでサインイン",
+    "login.remoteSub": "アカウントは {host} にあり、パスワードはそこで検証されます。",
+    "login.remoteWarn": "パスワードは LAN 上を流れます。信頼できるネットワークでのみ使用してください。",
+    "login.remoteSubmit": "{name} でサインイン",
+    "login.pairLink": "PC のアカウントを使う",
+    "login.pairTitle": "先に PC とペアリング",
+    "login.pairSub": "PC で「データとバックアップ → LAN 同期」を開き、表示されたコードを入力してください。",
+    "login.pairedToast": "ペアリング完了。PC のアカウントを選んでください",
     "consent.publisher": "発行元 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

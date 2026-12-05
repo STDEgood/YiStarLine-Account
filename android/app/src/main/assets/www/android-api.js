@@ -293,6 +293,26 @@
     }
     return ok(payload);
   };
+  async function remoteAccounts() {
+    var peers = loadPeers();
+    var out = [];
+    for (var i = 0; i < peers.length; i += 1) {
+      var peer = peers[i];
+      try {
+        var data = await peerFetch(peer, '/api/sync/accounts');
+        (data.accounts || []).forEach(function (acc) {
+          out.push({
+            username: acc.username,
+            display_name: acc.display_name || acc.username,
+            last_login_at: acc.last_login_at || 0,
+            remote: { host: peer.host, port: peer.port, name: peer.name || peer.host }
+          });
+        });
+      } catch (err) { /* 电脑离线就跳过 */ }
+    }
+    return out;
+  }
+
   api['GET /api/public/accounts'] = async function () {
     var db = load();
     var items = db.users.map(function (user) {
@@ -302,6 +322,12 @@
         last_login_at: user.last_login_at || 0
       };
     }).sort(function (a, b) { return (b.last_login_at || 0) - (a.last_login_at || 0); });
+    var remote = await remoteAccounts();
+    for (var r = 0; r < remote.length; r += 1) {
+      var exists = items.some(function (local) { return local.username === remote[r].username; });
+      if (!exists) items.push(remote[r]);
+    }
+    items.sort(function (a, b) { return (b.last_login_at || 0) - (a.last_login_at || 0); });
     var device = await trustedDevice(db);
     var deviceUsername = null;
     if (device) {
@@ -313,6 +339,12 @@
 
   api['POST /api/auth/quick'] = async function () {
     var db = load();
+    var remote = await remoteAccounts();
+    for (var r = 0; r < remote.length; r += 1) {
+      var exists = items.some(function (local) { return local.username === remote[r].username; });
+      if (!exists) items.push(remote[r]);
+    }
+    items.sort(function (a, b) { return (b.last_login_at || 0) - (a.last_login_at || 0); });
     var device = await trustedDevice(db);
     if (!device) return fail(401, 'device_untrusted', '此设备没有可用的快捷登录凭据，请使用密码登录');
     var user = findUserById(db, device.user_id);
@@ -895,6 +927,50 @@
       else localStorage.removeItem(WAIT_KEY);
     } catch (err) { /* ignore */ }
   }
+  api['POST /api/sync/remote-login'] = async function (body) {
+    var host = String(body.host || '').trim();
+    var port = Number(body.port || 8600);
+    var username = String(body.username || '').trim();
+    var password = String(body.password || '');
+    if (!host || !username || !password) return fail(400, 'missing_fields', '请填写账号与密码');
+    var peer = null;
+    var peers = loadPeers();
+    for (var i = 0; i < peers.length; i += 1) {
+      if (peers[i].host === host && Number(peers[i].port) === port) { peer = peers[i]; break; }
+    }
+    if (!peer) return fail(400, 'not_paired', '还没有和这台电脑配对');
+    var reply;
+    try {
+      reply = await peerFetch(peer, '/api/sync/login', {
+        method: 'POST',
+        body: { username: username, password: password }
+      });
+    } catch (err) {
+      return fail(401, 'bad_credentials', err.message || '账号或密码不正确');
+    }
+    var db = load();
+    var user = findUser(db, username);
+    if (!user) {
+      user = {
+        id: uid(), username: username, username_lower: username.toLowerCase(),
+        display_name: (reply.user && reply.user.display_name) || username,
+        email: '', pw: 'remote', created_at: now(), updated_at: now(),
+        last_login_at: null, status: 'active', developer_unlocked: 0, recovery: [],
+        remote: { host: host, port: port, name: peer.name || host }
+      };
+      db.users.push(user);
+    } else {
+      user.remote = { host: host, port: port, name: peer.name || host };
+      user.pw = 'remote';
+      if (reply.user && reply.user.display_name) user.display_name = reply.user.display_name;
+    }
+    user.last_login_at = now();
+    await issueSession(db, user, true);
+    audit(db, 'login', user, null, 'remote');
+    save(db);
+    return ok({ user: publicUser(user) });
+  };
+
   api['POST /api/sync/wait'] = async function (body) {
     var host = String(body.host || '').trim();
     var port = Number(body.port || 8600);
@@ -1060,6 +1136,7 @@
     ['POST', /^\/api\/sync\/enable$/, 'POST /api/sync/enable'],
     ['POST', /^\/api\/sync\/link$/, 'POST /api/sync/link'],
     ['POST', /^\/api\/sync\/now$/, 'POST /api/sync/now'],
+    ['POST', /^\/api\/sync\/remote-login$/, 'POST /api/sync/remote-login'],
     ['POST', /^\/api\/sync\/wait$/, 'POST /api/sync/wait'],
     ['GET', /^\/api\/sync\/poll$/, 'GET /api/sync/poll'],
     ['DELETE', /^\/api\/sync\/peer$/, 'DELETE /api/sync/peer'],

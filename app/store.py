@@ -348,6 +348,13 @@ class Store:
     def get_user(self, user_id: str) -> dict | None:
         return self._one("SELECT * FROM users WHERE id=?", (user_id,))
 
+    def list_accounts_public(self) -> list[dict]:
+        rows = self._all(
+            "SELECT username, display_name, last_login_at FROM users ORDER BY last_login_at DESC"
+        )
+        return [{"username": r["username"], "display_name": r["display_name"] or r["username"],
+                 "last_login_at": int(r["last_login_at"] or 0)} for r in rows]
+
     def get_user_by_username(self, username: str) -> dict | None:
         return self._one("SELECT * FROM users WHERE username_lower=?", ((username or "").lower(),))
 

@@ -289,6 +289,8 @@ class Api:
         r("POST", r"^/api/sync/pair$", self.sync_pair_incoming)
         r("POST", r"^/api/sync/announce$", self.sync_announce)
         r("GET", r"^/api/sync/pending$", self.sync_pending)
+        r("GET", r"^/api/sync/accounts$", self.sync_accounts)
+        r("POST", r"^/api/sync/login$", self.sync_login)
         r("GET", r"^/api/sync/claim$", self.sync_claim)
         r("POST", r"^/api/system/open$", self.open_folder)
         r("POST", r"^/api/system/shutdown$", self.shutdown)
@@ -1529,6 +1531,30 @@ class Api:
                          detail=f"{req.ip}:{peer_port}")
         return json_reply({"ok": True, "token": token, "did": engine.device_id(),
                            "name": engine.device_name()})
+
+    def sync_accounts(self, req: Request) -> Reply:
+        """已配对的设备可以拉取账号列表（只含用户名与显示名，不含任何凭据）。"""
+        if not self._sync_enabled() or not self._sync_token_valid(req):
+            raise ApiError(403, "sync_denied", "未授权的同步请求")
+        return json_reply({"ok": True, "accounts": self.store.list_accounts_public()})
+
+    def sync_login(self, req: Request) -> Reply:
+        """已配对的设备可以用账号密码换取登录结果（凭据只在局域网内传输一次）。"""
+        if not self._sync_enabled() or not self._sync_token_valid(req):
+            raise ApiError(403, "sync_denied", "未授权的同步请求")
+        data = req.json()
+        username = _str(data, "username").strip()
+        password = _str(data, "password")
+        user = self.store.get_user_by_username(username)
+        if not user or not self.store.check_password(user, password):
+            time.sleep(0.3)
+            raise ApiError(401, "bad_credentials", "账号或密码不正确")
+        self.store.audit("sync_login", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                         detail="remote-device")
+        return json_reply({"ok": True, "user": {
+            "username": user["username"],
+            "display_name": user.get("display_name") or user["username"],
+        }})
 
     def sync_announce(self, req: Request) -> Reply:
         """手机调用：报出自己生成的配对码，等待电脑端确认。"""

@@ -830,6 +830,15 @@
     "sync.waitingFor": "等待电脑确认…",
     "sync.expired": "二维码已过期，请重新点击",
     "sync.needHost": "请先填写电脑的局域网地址",
+    "login.remoteBadge": "电脑",
+    "login.remoteTitle": "使用电脑账号登录",
+    "login.remoteSub": "账号保存在 {host}，密码会发送到这台电脑验证。",
+    "login.remoteWarn": "密码经局域网传输，请只在可信网络下使用。",
+    "login.remoteSubmit": "以 {name} 登录",
+    "login.pairLink": "用电脑上的账号登录",
+    "login.pairTitle": "先和电脑配对",
+    "login.pairSub": "在电脑上打开「数据与备份 → 局域网同步」，填入它显示的配对码。",
+    "login.pairedToast": "已配对，选择电脑上的账号登录",
     "consent.publisher": "发布者 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};
