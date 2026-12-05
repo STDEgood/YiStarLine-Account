@@ -79,6 +79,7 @@
     "auth.legal": "Passwords are stored as scrypt hashes and can only be verified on this machine. Keep your recovery codes safe.",
 
     /* ---------------------------------------------------------- login */
+    "auth.login.manualSub": "Enter the password of an account on this device; create one on first use.",
     "auth.login.title": "Sign in",
     "auth.login.sub": "Sign in with your local account to manage integrations and consents.",
     "auth.login.username": "Username",

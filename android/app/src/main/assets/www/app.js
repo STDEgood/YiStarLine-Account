@@ -581,6 +581,7 @@
         <div class="auth-links">
           <button type="button" class="link-btn" data-act="login-back">${esc(t('login.backToAccounts'))}</button>
           <button type="button" class="link-btn" data-act="login-manual">${esc(t('login.useOther'))}</button>
+          ${IS_ANDROID ? `<button type="button" class="link-btn" data-act="login-pair">${esc(t('login.pairLink'))}</button>` : ''}
         </div>
       </form>`;
   }
