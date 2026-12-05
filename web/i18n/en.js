@@ -824,6 +824,13 @@
     "dev.app.remote": "Synced",
     "dev.app.remoteHint": "Registration synced from another device; this device has no secret for it",
     "sync.phoneHint": "This phone initiates the sync: enter the computer LAN address (with port if needed) and the pairing code shown there.",
+    "sync.waiting": "Waiting ({s}s)",
+    "sync.codeShort": "Code",
+    "sync.phoneWait": "Wait for PC",
+    "sync.phoneWaitHint": "On the PC open Data & backup > LAN sync and press Pair on this device.",
+    "sync.waitingFor": "Waiting for the PC to confirm...",
+    "sync.expired": "Code expired, please retry",
+    "sync.needHost": "Enter the computer LAN address first",
     "consent.publisher": "Published by {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

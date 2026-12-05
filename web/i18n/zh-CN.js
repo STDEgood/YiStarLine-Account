@@ -823,6 +823,13 @@
     "dev.app.remote": "已同步",
     "dev.app.remoteHint": "来自另一台设备的登记信息，本机没有它的应用密钥",
     "sync.phoneHint": "手机端作为发起方：填电脑的局域网地址（可带端口）和电脑上显示的配对码。",
+    "sync.waiting": "等待确认（{s}s）",
+    "sync.codeShort": "配对码",
+    "sync.phoneWait": "等待电脑配对",
+    "sync.phoneWaitHint": "在电脑上打开「数据与备份 → 局域网同步」，把下面这台设备点「配对」即可。",
+    "sync.waitingFor": "等待电脑确认…",
+    "sync.expired": "二维码已过期，请重新点击",
+    "sync.needHost": "请先填写电脑的局域网地址",
     "consent.publisher": "发布者 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

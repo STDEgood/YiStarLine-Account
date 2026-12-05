@@ -885,6 +885,55 @@
     return { added: added, updated: updated };
   }
 
+  var WAIT_KEY = 'yaua.sync.wait';
+  function loadWait() {
+    try { return JSON.parse(localStorage.getItem(WAIT_KEY)) || null; } catch (err) { return null; }
+  }
+  function saveWait(value) {
+    try {
+      if (value) localStorage.setItem(WAIT_KEY, JSON.stringify(value));
+      else localStorage.removeItem(WAIT_KEY);
+    } catch (err) { /* ignore */ }
+  }
+  api['POST /api/sync/wait'] = async function (body) {
+    var host = String(body.host || '').trim();
+    var port = Number(body.port || 8600);
+    if (!host) return fail(400, 'missing_fields', '请填写电脑地址');
+    var code = '';
+    for (var i = 0; i < 6; i += 1) code += Math.floor(Math.random() * 10);
+    var peer = { host: host, port: port, token: '' };
+    try {
+      await peerFetch(peer, '/api/sync/announce', {
+        method: 'POST',
+        body: { code: code, did: syncDid(), name: syncName() }
+      });
+    } catch (err) {
+      return fail(400, 'announce_failed', '无法连接电脑：' + err.message);
+    }
+    saveWait({ host: host, port: port, code: code, ts: Date.now() });
+    return ok({ code: code, host: host, port: port });
+  };
+  api['GET /api/sync/poll'] = async function () {
+    var wait = loadWait();
+    if (!wait) return ok({ waiting: false });
+    var peer = { host: wait.host, port: wait.port, token: '' };
+    try {
+      var reply = await peerFetch(peer, '/api/sync/claim?code=' + encodeURIComponent(wait.code));
+      if (reply.pending) return ok({ waiting: true, code: wait.code });
+      var peers = loadPeers().filter(function (item) { return !(item.host === wait.host && item.port === wait.port); });
+      peers.push({ host: wait.host, port: wait.port, token: reply.token || '', did: reply.did || '',
+        name: reply.name || wait.host, last_sync: 0, last_ok: false, last_error: '' });
+      savePeers(peers);
+      saveWait(null);
+      return ok({ waiting: false, paired: true, peer: reply.name || wait.host });
+    } catch (err) {
+      if (String(err.message).indexOf('404') >= 0) {
+        saveWait(null);
+        return fail(400, 'expired', '配对已过期，请重新点击');
+      }
+      return fail(400, 'poll_failed', err.message);
+    }
+  };
   api['GET /api/sync/status'] = async function () {
     return ok({
       enabled: true,
@@ -897,7 +946,13 @@
           last_sync: peer.last_sync || 0, last_ok: !!peer.last_ok, last_error: peer.last_error || ''
         };
       }),
-      discovered: []
+      discovered: [],
+      waiting: (function () {
+        var wait = loadWait();
+        if (!wait) return null;
+        return { code: wait.code, host: wait.host, port: wait.port,
+                 seconds: Math.max(0, Math.round((Date.now() - wait.ts) / 1000)) };
+      })()
     });
   };
   api['POST /api/sync/enable'] = async function () {
@@ -1005,6 +1060,8 @@
     ['POST', /^\/api\/sync\/enable$/, 'POST /api/sync/enable'],
     ['POST', /^\/api\/sync\/link$/, 'POST /api/sync/link'],
     ['POST', /^\/api\/sync\/now$/, 'POST /api/sync/now'],
+    ['POST', /^\/api\/sync\/wait$/, 'POST /api/sync/wait'],
+    ['GET', /^\/api\/sync\/poll$/, 'GET /api/sync/poll'],
     ['DELETE', /^\/api\/sync\/peer$/, 'DELETE /api/sync/peer'],
     ['GET', /^\/api\/v1\/health$/, 'GET /api/v1/health']
   ];

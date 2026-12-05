@@ -66,7 +66,7 @@ echo [4/8] aapt2 compile
 if errorlevel 1 goto :fail
 
 echo [5/8] aapt2 link
-"%BT%\aapt2.exe" link -I "%PLATFORM%" --manifest "%SRC%\AndroidManifest.xml" -R "%BUILD%\res.zip" -A "%SRC%\assets" --min-sdk-version 23 --target-sdk-version 36 --version-code 10300 --version-name 1.3.0 --auto-add-overlay -o "%BUILD%\unsigned.apk"
+"%BT%\aapt2.exe" link -I "%PLATFORM%" --manifest "%SRC%\AndroidManifest.xml" -R "%BUILD%\res.zip" -A "%SRC%\assets" --min-sdk-version 23 --target-sdk-version 36 --version-code 10400 --version-name 1.4.0 --auto-add-overlay -o "%BUILD%\unsigned.apk"
 if errorlevel 1 goto :fail
 
 echo [6/8] add classes.dex

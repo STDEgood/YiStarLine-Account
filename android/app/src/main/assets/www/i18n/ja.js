@@ -823,6 +823,13 @@
     "dev.app.remote": "同期済み",
     "dev.app.remoteHint": "別端末から同期した登録情報です。この端末にはシークレットがありません",
     "sync.phoneHint": "スマートフォン側から接続します。PC の LAN アドレス（必要ならポート付き）と表示中のペアリングコードを入力してください。",
+    "sync.waiting": "確認待ち（{s}s）",
+    "sync.codeShort": "コード",
+    "sync.phoneWait": "PC の確認を待つ",
+    "sync.phoneWaitHint": "PC で「データとバックアップ → LAN 同期」を開き、この端末の「ペアリング」を押してください。",
+    "sync.waitingFor": "PC の確認を待っています…",
+    "sync.expired": "コードの有効期限が切れました",
+    "sync.needHost": "先に PC の LAN アドレスを入力してください",
     "consent.publisher": "発行元 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

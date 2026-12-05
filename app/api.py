@@ -287,6 +287,9 @@ class Api:
         r("GET", r"^/api/sync/snapshot$", self.sync_snapshot)
         r("POST", r"^/api/sync/merge$", self.sync_merge)
         r("POST", r"^/api/sync/pair$", self.sync_pair_incoming)
+        r("POST", r"^/api/sync/announce$", self.sync_announce)
+        r("GET", r"^/api/sync/pending$", self.sync_pending)
+        r("GET", r"^/api/sync/claim$", self.sync_claim)
         r("POST", r"^/api/system/open$", self.open_folder)
         r("POST", r"^/api/system/shutdown$", self.shutdown)
         r("POST", r"^/api/account/delete$", self.delete_account)
@@ -1360,6 +1363,20 @@ class Api:
                            "message": "已发起，请在 UAC 窗口确认；日志：data\\datadrive.log"})
 
     # ------------------------------------------------------------------ 局域网同步
+    # 电脑发起配对的「等待手机」表：手机先 announce 报出配对码，电脑端在界面上点配对，
+    # 手机轮询 claim 取回令牌。手机没有监听端口，只能由手机主动来取。
+    PENDING_TTL = 120
+
+    def _pending(self) -> dict:
+        table = getattr(self, "_sync_pending", None)
+        if table is None:
+            table = {}
+            self._sync_pending = table
+        now_ts = time.time()
+        for key in [k for k, v in table.items() if now_ts - v["ts"] > self.PENDING_TTL]:
+            table.pop(key, None)
+        return table
+
     def sync_engine(self):
         engine = getattr(self, "_sync_engine_obj", None)
         if engine is None:
@@ -1392,6 +1409,10 @@ class Api:
             "pairing_code": engine.pairing_code() if enabled else "",
             "peers": peers,
             "discovered": engine.discovered() if enabled else [],
+            "pending": [
+                {"code": code, "name": item["name"], "ip": item["ip"], "seconds": int(self.PENDING_TTL - (time.time() - item["ts"]))}
+                for code, item in self._pending().items()
+            ] if enabled else [],
         })
 
     def sync_enable(self, req: Request) -> Reply:
@@ -1422,7 +1443,21 @@ class Api:
         except (TypeError, ValueError):
             raise ApiError(400, "invalid_port", "端口不正确")
         code = _str(data, "code").strip()
-        if not host or not code:
+        if not code:
+            raise ApiError(400, "missing_fields", "请填写配对码")
+        if not host:
+            # 电脑发起：配对码对应一台正在等待的手机
+            entry = self._pending().get(code)
+            if not entry:
+                raise ApiError(400, "pair_failed", "没有等待中的设备，请让对方先点「等待电脑配对」")
+            token = security.new_secret(24)
+            self.store.upsert_sync_peer(entry["ip"], 0, entry["did"], entry["name"], token)
+            self.sync_engine().load_peers()
+            entry["token"] = token
+            self.store.audit("sync_paired_desktop", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                             detail=f"{entry['name']}@{entry['ip']}")
+            return json_reply({"ok": True, "peer": entry["name"], "via": "pending"})
+        if not host:
             raise ApiError(400, "missing_fields", "请填写对端地址与配对码")
         try:
             result = self.sync_engine().pair(host, port, code)
@@ -1494,6 +1529,45 @@ class Api:
                          detail=f"{req.ip}:{peer_port}")
         return json_reply({"ok": True, "token": token, "did": engine.device_id(),
                            "name": engine.device_name()})
+
+    def sync_announce(self, req: Request) -> Reply:
+        """手机调用：报出自己生成的配对码，等待电脑端确认。"""
+        if not self._sync_enabled():
+            raise ApiError(403, "sync_disabled", "对端未开启局域网同步")
+        data = req.json()
+        code = _str(data, "code").strip()
+        if len(code) != 6 or not code.isdigit():
+            raise ApiError(400, "invalid_code", "配对码必须是 6 位数字")
+        did = _str(data, "did").strip()[:40]
+        name = _str(data, "name").strip()[:40]
+        self._pending()[code] = {"did": did, "name": name or did or req.ip, "ip": req.ip,
+                                 "ts": time.time(), "token": ""}
+        return json_reply({"ok": True, "code": code, "waiting": True})
+
+    def sync_pending(self, req: Request) -> Reply:
+        self.require_user(req)
+        rows = [
+            {"code": code, "name": item["name"], "ip": item["ip"],
+             "seconds": int(self.PENDING_TTL - (time.time() - item["ts"]))}
+            for code, item in self._pending().items()
+        ]
+        return json_reply({"ok": True, "items": rows})
+
+    def sync_claim(self, req: Request) -> Reply:
+        """手机轮询：如果电脑端已经确认，就返回令牌。"""
+        params = req.query
+        code = (params.get("code") or "").strip()
+        table = self._pending()
+        item = table.get(code)
+        if not item:
+            raise ApiError(404, "not_found", "配对已过期")
+        if not item.get("token"):
+            return json_reply({"ok": True, "pending": True, "seconds": int(self.PENDING_TTL - (time.time() - item["ts"]))})
+        token = item["token"]
+        table.pop(code, None)
+        return json_reply({"ok": True, "pending": False, "token": token,
+                           "did": self.sync_engine().device_id(),
+                           "name": self.sync_engine().device_name()})
 
     def make_backup(self, req: Request) -> Reply:
         user = self.require_user(req)

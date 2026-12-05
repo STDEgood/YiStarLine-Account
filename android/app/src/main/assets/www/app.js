@@ -1498,13 +1498,22 @@
           <div class="form-actions" style="margin-top:10px">
             <button class="btn" data-act="sync-link">${icon('link', 12)}${esc(t('sync.pair'))}</button>
             <button class="btn btn-primary" data-act="sync-now">${icon('refresh', 12)}${esc(t('sync.now'))}</button>
+            ${sync.canBroadcast === false ? `<button class="btn" data-act="sync-wait">${icon('smartphone', 12)}${esc(t('sync.phoneWait'))}</button>` : ''}
           </div>
+          ${sync.canBroadcast === false && sync.waiting ? `<div class="alert accent" style="margin-top:10px">${icon('clock')}<div><strong style="font-size:18px;letter-spacing:.2em">${esc(sync.waiting.code)}</strong>
+            <div style="font-size:11.5px;margin-top:4px">${esc(t('sync.phoneWaitHint'))}</div></div></div>` : ''}
           ${(sync.peers || []).length ? `<div class="list" style="margin-top:12px">${sync.peers.map((peer) => `<div class="list-item">
             <span class="event-dot ${peer.last_ok ? 'ok' : ''}">${icon('monitor', 12)}</span>
             <div class="list-main"><strong>${esc(peer.name || peer.host)}<span class="mono dim" style="font-size:11px"> ${esc(peer.host)}:${peer.port}</span></strong>
               <span>${peer.last_sync ? relTime(peer.last_sync) : t('sync.never')}${peer.last_error ? ' · ' + esc(peer.last_error) : ''}</span></div>
             <button class="btn btn-sm" data-act="sync-forget" data-host="${esc(peer.host)}" data-port="${peer.port}">${esc(t('sync.forget'))}</button>
           </div>`).join('')}</div>` : `<p class="dim" style="font-size:12px;margin-top:10px">${esc(t('sync.noPeers'))}</p>`}
+          ${(sync.pending || []).length ? `<div class="list" style="margin-top:12px">${sync.pending.map((item) => `<div class="list-item">
+            <span class="event-dot warn">${icon('smartphone', 12)}</span>
+            <div class="list-main"><strong>${esc(item.name)}<span class="mono dim" style="font-size:11px"> ${esc(item.ip)}</span></strong>
+              <span>${esc(t('sync.waiting', { s: item.seconds }))} · ${esc(t('sync.codeShort'))} ${esc(item.code)}</span></div>
+            <button class="btn btn-sm btn-primary" data-act="sync-pair-pending" data-code="${esc(item.code)}">${esc(t('sync.pair'))}</button>
+          </div>`).join('')}</div>` : ''}
           ${(sync.discovered || []).length ? `<p class="dim" style="font-size:11.5px;margin-top:8px">${esc(t('sync.discovered'))}: ${sync.discovered.map((d) => esc(d.name || d.host)).join('、')}</p>` : ''}
         ` : `<p class="dim" style="font-size:12px">${esc(t('sync.offHint'))}</p>`}
       </section>` : '';
@@ -2198,6 +2207,38 @@
         toast(err.message || t('sync.pairFailed'), 'bad');
       }
     },
+    async 'sync-pair-pending'(btn) {
+      try {
+        const res = await api('/api/sync/link', {
+          method: 'POST',
+          body: { host: '', port: 0, code: btn.dataset.code }
+        });
+        toast(t('sync.paired', { peer: res.peer || '' }));
+        render();
+      } catch (err) {
+        toast(err.message || t('sync.pairFailed'), 'bad');
+      }
+    },
+    async 'sync-wait'() {
+      const rawHost = (($('#sync-host') || {}).value || '').trim();
+      if (!rawHost) {
+        toast(t('sync.needHost'), 'bad');
+        return;
+      }
+      let host = rawHost;
+      let port = 8600;
+      const match = rawHost.match(/^(.*):(\d+)$/);
+      if (match) { host = match[1]; port = Number(match[2]); }
+      try {
+        const res = await api('/api/sync/wait', { method: 'POST', body: { host, port } });
+        toast(t('sync.waitingFor'));
+        render();
+        pollSyncClaim();
+        return res;
+      } catch (err) {
+        toast(err.message || t('sync.pairFailed'), 'bad');
+      }
+    },
     async 'sync-now'() {
       try {
         const res = await api('/api/sync/now', { method: 'POST', body: {} });
@@ -2667,6 +2708,42 @@
     } catch (err) {
       /* ignore */
     }
+  }
+
+  let syncPollTimer = null;
+  function pollSyncClaim() {
+    if (syncPollTimer) clearTimeout(syncPollTimer);
+    let tries = 0;
+    const tick = async () => {
+      tries += 1;
+      try {
+        const res = await api('/api/sync/poll');
+        if (res && res.paired) {
+          syncPollTimer = null;
+          toast(t('sync.paired', { peer: res.peer || '' }));
+          render();
+          return;
+        }
+        if (res && res.waiting === false && tries > 1) {
+          syncPollTimer = null;
+          render();
+          return;
+        }
+      } catch (err) {
+        toast(err.message || t('sync.expired'), 'bad');
+        syncPollTimer = null;
+        render();
+        return;
+      }
+      if (tries >= 24) {
+        syncPollTimer = null;
+        toast(t('sync.expired'), 'bad');
+        render();
+        return;
+      }
+      syncPollTimer = setTimeout(tick, 2500);
+    };
+    syncPollTimer = setTimeout(tick, 2500);
   }
 
   function driveChoice() {
