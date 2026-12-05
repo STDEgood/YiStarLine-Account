@@ -823,6 +823,7 @@
     "toast.syncOff": "LAN sync disabled",
     "dev.app.remote": "Synced",
     "dev.app.remoteHint": "Registration synced from another device; this device has no secret for it",
+    "sync.phoneHint": "This phone initiates the sync: enter the computer LAN address (with port if needed) and the pairing code shown there.",
     "consent.publisher": "Published by {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

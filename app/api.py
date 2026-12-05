@@ -278,6 +278,7 @@ class Api:
         r("POST", r"^/api/system/backup$", self.make_backup)
         r("GET", r"^/api/system/datadrive$", self.datadrive_status)
         r("POST", r"^/api/system/datadrive/setup$", self.datadrive_setup)
+        r("OPTIONS", r"^/api/sync/.*$", self.preflight)
         r("GET", r"^/api/sync/status$", self.sync_status)
         r("POST", r"^/api/sync/enable$", self.sync_enable)
         r("POST", r"^/api/sync/link$", self.sync_link)
@@ -330,6 +331,8 @@ class Api:
 
             traceback.print_exc()
             reply = self._error(500, "server_error", f"服务内部错误：{exc}", req)
+        if req.path.startswith("/api/sync/"):
+            reply.headers.extend(self._cors(req))
         if new_did:
             reply.headers.append(self._cookie(DEVICE_ID_COOKIE, new_did, 400 * 86400))
         return reply
@@ -545,7 +548,7 @@ class Api:
         return [
             ("Access-Control-Allow-Origin", origin or "*"),
             ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-            ("Access-Control-Allow-Headers", "Content-Type, Authorization"),
+            ("Access-Control-Allow-Headers", "Content-Type, Authorization, X-YL-Client, X-YAUA-Sync"),
             ("Access-Control-Max-Age", "600"),
             ("Vary", "Origin"),
         ]
@@ -586,8 +589,13 @@ class Api:
         if req.headers.get("x-yl-client") != config.APP_SLUG:
             raise ApiError(403, "csrf_blocked", "缺少请求标识，已被安全策略拒绝")
         origin = req.headers.get("origin")
-        if origin and origin.rstrip("/") not in self._allowed_origins():
-            raise ApiError(403, "bad_origin", "请求来源不被信任")
+        if origin:
+            allowed = self._allowed_origins()
+            # 手机端 WebView 的来源固定是 http://localhost，仅对同步接口放行
+            if req.path.startswith("/api/sync/"):
+                allowed = set(allowed) | {"http://localhost", "http://127.0.0.1"}
+            if origin.rstrip("/") not in allowed:
+                raise ApiError(403, "bad_origin", "请求来源不被信任")
 
     def require_user(self, req: Request) -> dict:
         if not req.user:

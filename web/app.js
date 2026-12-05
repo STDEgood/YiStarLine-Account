@@ -1478,20 +1478,20 @@
     const syncHtml = sync ? `<section class="card">
         <div class="card-head">
           <div><h3>${esc(t('sync.title'))}</h3><p>${esc(t('sync.desc'))}</p></div>
-          <label class="check" style="margin:0">
+          ${sync.canBroadcast === false ? '' : `<label class="check" style="margin:0">
             <input type="checkbox" data-toggle-sync ${sync.enabled ? 'checked' : ''}>
             <span style="font-size:12px">${esc(sync.enabled ? t('sync.on') : t('sync.off'))}</span>
-          </label>
+          </label>`}
         </div>
-        ${sync.enabled ? `
+        ${sync.enabled || sync.canBroadcast === false ? `
           <div class="kv">
             <div class="kv-row"><span class="k">${esc(t('sync.device'))}</span><span class="v">${esc(sync.device.name)} <span class="mono dim">${esc(sync.device.did)}</span></span></div>
-            <div class="kv-row"><span class="k">${esc(t('sync.code'))}</span><span class="v mono" style="font-size:18px;letter-spacing:.18em">${esc(sync.pairing_code)}</span></div>
+            ${sync.canBroadcast === false ? '' : `<div class="kv-row"><span class="k">${esc(t('sync.code'))}</span><span class="v mono" style="font-size:18px;letter-spacing:.18em">${esc(sync.pairing_code)}</span></div>`}
           </div>
-          <p class="dim" style="font-size:11.5px;margin-top:6px">${esc(t('sync.codeHint'))}</p>
+          <p class="dim" style="font-size:11.5px;margin-top:6px">${esc(sync.canBroadcast === false ? t('sync.phoneHint') : t('sync.codeHint'))}</p>
           <div class="grid-2" style="gap:10px;margin-top:10px">
             <div class="field"><label for="sync-host">${esc(t('sync.host'))}</label>
-              <input class="input" id="sync-host" placeholder="192.168.1.20"></div>
+              <input class="input" id="sync-host" placeholder="192.168.1.20:8600"></div>
             <div class="field"><label for="sync-code">${esc(t('sync.peerCode'))}</label>
               <input class="input" id="sync-code" maxlength="6" placeholder="123456"></div>
           </div>
@@ -2181,12 +2181,16 @@
     },
     async 'sync-toggle'() {},
     async 'sync-link'() {
-      const host = ($('#sync-host') || {}).value || '';
-      const code = ($('#sync-code') || {}).value || '';
+      const rawHost = (($('#sync-host') || {}).value || '').trim();
+      const code = (($('#sync-code') || {}).value || '').trim();
+      let host = rawHost;
+      let port = 8600;
+      const match = rawHost.match(/^(.*):(\d+)$/);
+      if (match) { host = match[1]; port = Number(match[2]); }
       try {
         const res = await api('/api/sync/link', {
           method: 'POST',
-          body: { host: host.trim(), port: 8600, code: code.trim() }
+          body: { host: host.trim(), port, code }
         });
         toast(t('sync.paired', { peer: res.peer || host }));
         render();

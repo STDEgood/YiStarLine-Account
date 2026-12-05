@@ -822,6 +822,7 @@
     "toast.syncOff": "LAN 同期を無効にしました",
     "dev.app.remote": "同期済み",
     "dev.app.remoteHint": "別端末から同期した登録情報です。この端末にはシークレットがありません",
+    "sync.phoneHint": "スマートフォン側から接続します。PC の LAN アドレス（必要ならポート付き）と表示中のペアリングコードを入力してください。",
     "consent.publisher": "発行元 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

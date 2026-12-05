@@ -1256,12 +1256,13 @@
           <div>
             <strong style="font-size:13px">${esc(app.name)}</strong>
             ${app.is_demo ? `<span class="badge accent" style="margin-left:6px">${esc(t('dev.app.demo'))}</span>` : ''}
+            ${app.trust === 'remote' ? `<span class="badge" style="margin-left:6px" title="${esc(t('dev.app.remoteHint'))}">${esc(t('dev.app.remote'))}</span>` : ''}
             <div class="dim" style="font-size:11.5px">${esc(app.description || '')}</div>
           </div>
         </div>
         <div class="row" style="gap:6px">
-          ${app.is_demo ? '' : `<button class="btn btn-sm" data-act="edit-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.edit'))}</button>`}
-          <button class="btn btn-sm" data-act="rotate-secret" data-app="${esc(app.app_id)}">${esc(t('dev.app.rotate'))}</button>
+          ${app.is_demo || app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="edit-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.edit'))}</button>`}
+          ${app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="rotate-secret" data-app="${esc(app.app_id)}">${esc(t('dev.app.rotate'))}</button>`}
           ${app.is_demo ? '' : `<button class="btn btn-sm btn-outline-danger" data-act="delete-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.delete'))}</button>`}
         </div>
       </div>
@@ -1280,13 +1281,14 @@
         <span class="dim" style="font-family:var(--font);font-size:11px;flex:none">${esc(t('protect.code'))}</span>
         <span class="mono">${esc(app.public_code || '')}</span>
         <button class="btn btn-sm btn-ghost" data-act="copy" data-copy="${esc(app.public_code || '')}" title="${esc(t('common.copy'))}">${icon('copy', 12)}</button>
-        ${app.protect && app.protect.verified
+        ${app.trust === 'remote' ? `<span class="badge" style="flex:none">${esc(t('dev.app.remote'))}</span>`
+          : app.protect && app.protect.verified
           ? `<span class="badge ok" style="flex:none">${icon('shield', 11)}${esc(t('protect.badge'))}</span>`
           : `<span class="badge" style="flex:none">${esc(t('protect.unverified'))}</span>`}
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
         <span class="dim" style="font-size:11px">${esc(t('protect.publisher', { name: app.publisher || '—' }))}</span>
-        ${app.protect && app.protect.verified
+        ${app.trust === 'remote' ? '' : app.protect && app.protect.verified
           ? `<span class="dim mono" style="font-size:11px">${esc(t('protect.cert'))}: ${esc(app.protect.certificate_id || '')}</span>
              <button class="btn btn-sm" data-act="protect-revoke" data-app="${esc(app.app_id)}">${esc(t('protect.revoke'))}</button>`
           : `<button class="btn btn-sm" data-act="protect" data-app="${esc(app.app_id)}">${icon('shield', 12)}${esc(t('protect.enable'))}</button>`}
@@ -1472,6 +1474,40 @@
     S.system = system;
     const info = system || {};
     const drive = await api('/api/system/datadrive').catch(() => null);
+    const sync = await api('/api/sync/status').catch(() => null);
+    const syncHtml = sync ? `<section class="card">
+        <div class="card-head">
+          <div><h3>${esc(t('sync.title'))}</h3><p>${esc(t('sync.desc'))}</p></div>
+          ${sync.canBroadcast === false ? '' : `<label class="check" style="margin:0">
+            <input type="checkbox" data-toggle-sync ${sync.enabled ? 'checked' : ''}>
+            <span style="font-size:12px">${esc(sync.enabled ? t('sync.on') : t('sync.off'))}</span>
+          </label>`}
+        </div>
+        ${sync.enabled || sync.canBroadcast === false ? `
+          <div class="kv">
+            <div class="kv-row"><span class="k">${esc(t('sync.device'))}</span><span class="v">${esc(sync.device.name)} <span class="mono dim">${esc(sync.device.did)}</span></span></div>
+            ${sync.canBroadcast === false ? '' : `<div class="kv-row"><span class="k">${esc(t('sync.code'))}</span><span class="v mono" style="font-size:18px;letter-spacing:.18em">${esc(sync.pairing_code)}</span></div>`}
+          </div>
+          <p class="dim" style="font-size:11.5px;margin-top:6px">${esc(sync.canBroadcast === false ? t('sync.phoneHint') : t('sync.codeHint'))}</p>
+          <div class="grid-2" style="gap:10px;margin-top:10px">
+            <div class="field"><label for="sync-host">${esc(t('sync.host'))}</label>
+              <input class="input" id="sync-host" placeholder="192.168.1.20:8600"></div>
+            <div class="field"><label for="sync-code">${esc(t('sync.peerCode'))}</label>
+              <input class="input" id="sync-code" maxlength="6" placeholder="123456"></div>
+          </div>
+          <div class="form-actions" style="margin-top:10px">
+            <button class="btn" data-act="sync-link">${icon('link', 12)}${esc(t('sync.pair'))}</button>
+            <button class="btn btn-primary" data-act="sync-now">${icon('refresh', 12)}${esc(t('sync.now'))}</button>
+          </div>
+          ${(sync.peers || []).length ? `<div class="list" style="margin-top:12px">${sync.peers.map((peer) => `<div class="list-item">
+            <span class="event-dot ${peer.last_ok ? 'ok' : ''}">${icon('monitor', 12)}</span>
+            <div class="list-main"><strong>${esc(peer.name || peer.host)}<span class="mono dim" style="font-size:11px"> ${esc(peer.host)}:${peer.port}</span></strong>
+              <span>${peer.last_sync ? relTime(peer.last_sync) : t('sync.never')}${peer.last_error ? ' · ' + esc(peer.last_error) : ''}</span></div>
+            <button class="btn btn-sm" data-act="sync-forget" data-host="${esc(peer.host)}" data-port="${peer.port}">${esc(t('sync.forget'))}</button>
+          </div>`).join('')}</div>` : `<p class="dim" style="font-size:12px;margin-top:10px">${esc(t('sync.noPeers'))}</p>`}
+          ${(sync.discovered || []).length ? `<p class="dim" style="font-size:11.5px;margin-top:8px">${esc(t('sync.discovered'))}: ${sync.discovered.map((d) => esc(d.name || d.host)).join('、')}</p>` : ''}
+        ` : `<p class="dim" style="font-size:12px">${esc(t('sync.offHint'))}</p>`}
+      </section>` : '';
     const savesPath = (() => {
       const base = (drive && drive.target) || '';
       if (/[\\/]Account$/.test(base)) {
@@ -1499,6 +1535,7 @@
         </div>
       </section>` : '';
     const body = `
+      ${syncHtml}
       ${driveHtml}
       <div class="grid-2">
         <section class="card">
@@ -2142,6 +2179,43 @@
       closeModal();
       toast(t('drive.laterSaved'));
     },
+    async 'sync-toggle'() {},
+    async 'sync-link'() {
+      const rawHost = (($('#sync-host') || {}).value || '').trim();
+      const code = (($('#sync-code') || {}).value || '').trim();
+      let host = rawHost;
+      let port = 8600;
+      const match = rawHost.match(/^(.*):(\d+)$/);
+      if (match) { host = match[1]; port = Number(match[2]); }
+      try {
+        const res = await api('/api/sync/link', {
+          method: 'POST',
+          body: { host: host.trim(), port, code }
+        });
+        toast(t('sync.paired', { peer: res.peer || host }));
+        render();
+      } catch (err) {
+        toast(err.message || t('sync.pairFailed'), 'bad');
+      }
+    },
+    async 'sync-now'() {
+      try {
+        const res = await api('/api/sync/now', { method: 'POST', body: {} });
+        const ok = (res.results || []).filter((item) => item.ok).length;
+        toast(t('sync.done', { n: ok }));
+        render();
+      } catch (err) {
+        toast(err.message || t('sync.pairFailed'), 'bad');
+      }
+    },
+    async 'sync-forget'(btn) {
+      await api('/api/sync/peer', {
+        method: 'DELETE',
+        body: { host: btn.dataset.host, port: Number(btn.dataset.port) }
+      });
+      toast(t('sync.forgotten'));
+      render();
+    },
     async 'drive-setup'(btn) {
       const mode = btn.dataset.mode || 'auto';
       try {
@@ -2528,6 +2602,18 @@
   });
 
   document.addEventListener('change', async (event) => {
+    const syncToggle = event.target.closest('[data-toggle-sync]');
+    if (syncToggle) {
+      try {
+        await api('/api/sync/enable', { method: 'POST', body: { enabled: syncToggle.checked } });
+        toast(syncToggle.checked ? t('toast.syncOn') : t('toast.syncOff'));
+        render();
+      } catch (err) {
+        syncToggle.checked = !syncToggle.checked;
+        toast(err.message || '', 'bad');
+      }
+      return;
+    }
     const toggle = event.target.closest('[data-toggle-autostart]');
     if (!toggle) return;
     try {

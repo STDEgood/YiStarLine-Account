@@ -822,6 +822,7 @@
     "toast.syncOff": "局域网同步已关闭",
     "dev.app.remote": "已同步",
     "dev.app.remoteHint": "来自另一台设备的登记信息，本机没有它的应用密钥",
+    "sync.phoneHint": "手机端作为发起方：填电脑的局域网地址（可带端口）和电脑上显示的配对码。",
     "consent.publisher": "发布者 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

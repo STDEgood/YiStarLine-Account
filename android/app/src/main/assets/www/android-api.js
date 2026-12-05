@@ -794,6 +794,173 @@
     return ok({ app: 'YiStarLine Account', full_name: 'YiStarLine Account Unified App', mark: 'YAUA', version: VERSION, protocol: '1', time: now() });
   };
 
+  /* ---------------------------------------------------------- 局域网同步（手机端为发起方） */
+  var PEERS_KEY = 'yaua.peers';
+
+  function loadPeers() {
+    try { return JSON.parse(localStorage.getItem(PEERS_KEY)) || []; } catch (err) { return []; }
+  }
+  function savePeers(list) {
+    try { localStorage.setItem(PEERS_KEY, JSON.stringify(list)); } catch (err) { /* ignore */ }
+  }
+  function syncDid() {
+    var did = '';
+    try { did = localStorage.getItem('yaua.sync.did') || ''; } catch (err) { did = ''; }
+    if (!did) {
+      did = 'ydv_' + randB64(9).replace(/[^A-Za-z0-9]/g, '').slice(0, 12);
+      try { localStorage.setItem('yaua.sync.did', did); } catch (err) { /* ignore */ }
+    }
+    return did;
+  }
+  function syncName() {
+    var db = load();
+    var user = db.users && db.users[0];
+    return (user && (user.display_name || user.username)) || 'Android';
+  }
+  function peerUrl(peer, path) {
+    return 'http://' + peer.host + ':' + peer.port + path;
+  }
+  async function peerFetch(peer, path, options) {
+    var opts = options || {};
+    var headers = { 'X-YL-Client': 'yistarline-account', 'Content-Type': 'application/json' };
+    if (peer.token) headers['X-YAUA-Sync'] = peer.token;
+    var resp = await fetch(peerUrl(peer, path), {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    });
+    var text = await resp.text();
+    var data = null;
+    try { data = JSON.parse(text); } catch (err) { data = null; }
+    if (!resp.ok) {
+      var message = (data && data.error && data.error.message) || ('HTTP ' + resp.status);
+      throw new Error(message);
+    }
+    return data || {};
+  }
+  function localAppsSnapshot(db) {
+    return db.apps.filter(function (app) { return !app.is_demo; }).map(function (app) {
+      return {
+        app_id: app.app_id,
+        name: app.name,
+        description: app.description || '',
+        redirect_uris: app.redirect_uris || [],
+        scopes: app.scopes || ['profile'],
+        public_code: app.public_code || '',
+        publisher: app.publisher_name || '',
+        allowed_regions: app.allowed_regions || '',
+        protect: { verified: !!(app.protect && app.protect.verified), level: '', certificate_id: '' }
+      };
+    });
+  }
+  function mergeRemoteApps(db, remoteApps) {
+    var added = 0;
+    var updated = 0;
+    (remoteApps || []).forEach(function (item) {
+      if (!item || !item.app_id) return;
+      var local = null;
+      for (var i = 0; i < db.apps.length; i += 1) {
+        if (db.apps[i].app_id === item.app_id) { local = db.apps[i]; break; }
+      }
+      if (!local) {
+        db.apps.push({
+          id: uid(), app_id: item.app_id, name: item.name || '未命名应用',
+          description: item.description || '', redirect_uris: item.redirect_uris || [],
+          scopes: item.scopes || ['profile'], secret_hash: '', secret_hint: '',
+          public_code: item.public_code || '', publisher_name: item.publisher || '',
+          allowed_regions: item.allowed_regions || '', trust: 'remote',
+          is_demo: 0, created_at: now(), last_used_at: 0,
+          protect: (item.protect && item.protect.verified) ? { verified: true } : { verified: false }
+        });
+        added += 1;
+      } else {
+        local.name = item.name || local.name;
+        local.description = item.description || local.description;
+        local.redirect_uris = item.redirect_uris || local.redirect_uris;
+        local.allowed_regions = item.allowed_regions || local.allowed_regions;
+        local.trust = local.trust || 'remote';
+        updated += 1;
+      }
+    });
+    return { added: added, updated: updated };
+  }
+
+  api['GET /api/sync/status'] = async function () {
+    return ok({
+      enabled: true,
+      canBroadcast: false,
+      device: { did: syncDid(), name: syncName() },
+      pairing_code: '',
+      peers: loadPeers().map(function (peer) {
+        return {
+          host: peer.host, port: peer.port, name: peer.name || peer.host,
+          last_sync: peer.last_sync || 0, last_ok: !!peer.last_ok, last_error: peer.last_error || ''
+        };
+      }),
+      discovered: []
+    });
+  };
+  api['POST /api/sync/enable'] = async function () {
+    return api['GET /api/sync/status']();
+  };
+  api['POST /api/sync/link'] = async function (body) {
+    var host = String(body.host || '').trim();
+    var code = String(body.code || '').trim();
+    var port = Number(body.port || 8600);
+    if (!host || !code) return fail(400, 'missing_fields', '请填写电脑地址与配对码');
+    var probe = { host: host, port: port, token: '' };
+    var reply;
+    try {
+      reply = await peerFetch(probe, '/api/sync/pair', {
+        method: 'POST',
+        body: { code: code, did: syncDid(), name: syncName(), port: 0 }
+      });
+    } catch (err) {
+      return fail(400, 'pair_failed', '配对失败：' + err.message);
+    }
+    var peers = loadPeers().filter(function (peer) { return !(peer.host === host && peer.port === port); });
+    peers.push({
+      host: host, port: port, token: reply.token || '',
+      did: reply.did || '', name: reply.name || host, last_sync: 0, last_ok: false, last_error: ''
+    });
+    savePeers(peers);
+    return ok({ peer: reply.name || host });
+  };
+  api['POST /api/sync/now'] = async function () {
+    var db = load();
+    var peers = loadPeers();
+    var results = [];
+    for (var i = 0; i < peers.length; i += 1) {
+      var peer = peers[i];
+      try {
+        var remote = await peerFetch(peer, '/api/sync/snapshot');
+        var merged = mergeRemoteApps(db, remote.apps || []);
+        await peerFetch(peer, '/api/sync/merge', {
+          method: 'POST',
+          body: { apps: localAppsSnapshot(db) }
+        });
+        peer.last_sync = now();
+        peer.last_ok = true;
+        peer.last_error = '';
+        results.push({ host: peer.host, port: peer.port, ok: true, added: merged.added, updated: merged.updated });
+      } catch (err) {
+        peer.last_sync = now();
+        peer.last_ok = false;
+        peer.last_error = err.message;
+        results.push({ host: peer.host, port: peer.port, ok: false, error: err.message });
+      }
+    }
+    savePeers(peers);
+    save(db);
+    return ok({ results: results });
+  };
+  api['DELETE /api/sync/peer'] = async function (body) {
+    var host = String(body.host || '');
+    var port = Number(body.port || 0);
+    savePeers(loadPeers().filter(function (peer) { return !(peer.host === host && peer.port === port); }));
+    return ok({});
+  };
+
   /* ---------------------------------------------------------- 路由 */
   var routes = [
     ['GET', /^\/api\/public\/config$/, 'GET /api/public/config'],
@@ -834,6 +1001,11 @@
     ['POST', /^\/api\/sso\/consent$/, 'POST /api/sso/consent'],
     ['POST', /^\/api\/sso\/approve$/, 'POST /api/sso/approve'],
     ['POST', /^\/api\/sso\/deny$/, 'POST /api/sso/deny'],
+    ['GET', /^\/api\/sync\/status$/, 'GET /api/sync/status'],
+    ['POST', /^\/api\/sync\/enable$/, 'POST /api/sync/enable'],
+    ['POST', /^\/api\/sync\/link$/, 'POST /api/sync/link'],
+    ['POST', /^\/api\/sync\/now$/, 'POST /api/sync/now'],
+    ['DELETE', /^\/api\/sync\/peer$/, 'DELETE /api/sync/peer'],
     ['GET', /^\/api\/v1\/health$/, 'GET /api/v1/health']
   ];
 
