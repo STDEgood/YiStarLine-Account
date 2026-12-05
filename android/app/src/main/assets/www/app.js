@@ -2587,7 +2587,13 @@
       if (S.modalResolve) S.modalResolve(null);
       return;
     }
+    const anchor = event.target.closest('a[href^="#"]');
     const target = event.target.closest('[data-act]');
+    // 锚点在带 data-act 的容器（弹层/抽屉）里时，别被容器的 handler 吞掉跳转
+    if (anchor && anchor !== target) {
+      closeDropdowns();
+      return;
+    }
     if (!target) return;
 
     if (target.dataset.act === 'agree-toggle') {
