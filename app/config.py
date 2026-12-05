@@ -15,7 +15,7 @@ APP_NAME = "YiStarLine Account"
 APP_FULL_NAME = "YiStarLine Account Unified App"
 APP_SLUG = "yistarline-account"
 APP_MARK = "YAUA"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 PROTOCOL_VERSION = "1"
 
 HOST = "127.0.0.1"

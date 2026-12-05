@@ -80,6 +80,18 @@ CREATE TABLE IF NOT EXISTS grants (
     PRIMARY KEY (user_id, app_id)
 );
 
+CREATE TABLE IF NOT EXISTS sync_peers (
+    host       TEXT NOT NULL,
+    port       INTEGER NOT NULL,
+    did        TEXT NOT NULL DEFAULT '',
+    name       TEXT NOT NULL DEFAULT '',
+    token      TEXT NOT NULL DEFAULT '',
+    last_sync  INTEGER,
+    last_ok    INTEGER,
+    last_error TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (host, port)
+);
+
 CREATE TABLE IF NOT EXISTS installations (
     did          TEXT PRIMARY KEY,
     user_id      TEXT,
@@ -658,6 +670,83 @@ class Store:
 
     def touch_app(self, app_id: str) -> None:
         self._exec("UPDATE apps SET last_used_at=? WHERE app_id=?", (now(), app_id))
+
+    # ------------------------------------------------------------------ 局域网同步对端
+    def upsert_sync_peer(self, host: str, port: int, did: str, name: str, token: str) -> None:
+        self._exec(
+            "INSERT INTO sync_peers(host, port, did, name, token) VALUES(?,?,?,?,?)"
+            " ON CONFLICT(host, port) DO UPDATE SET did=excluded.did, name=excluded.name,"
+            " token=excluded.token",
+            (host, int(port), did or "", name or "", token or ""),
+        )
+
+    def set_sync_peer_token(self, host: str, port: int, token: str) -> None:
+        self._exec("UPDATE sync_peers SET token=? WHERE host=? AND port=?", (token, host, int(port)))
+
+    def list_sync_peers(self) -> list[dict]:
+        return self._all("SELECT * FROM sync_peers ORDER BY last_sync DESC")
+
+    def get_sync_peer(self, host: str, port: int) -> dict | None:
+        return self._one("SELECT * FROM sync_peers WHERE host=? AND port=?", (host, int(port)))
+
+    def delete_sync_peer(self, host: str, port: int) -> None:
+        self._exec("DELETE FROM sync_peers WHERE host=? AND port=?", (host, int(port)))
+
+    def find_sync_peer_by_token(self, token: str) -> dict | None:
+        if not token:
+            return None
+        return self._one("SELECT * FROM sync_peers WHERE token=? LIMIT 1", (token,))
+
+    def touch_sync_peer(self, host: str, port: int, ok: bool, error: str = "") -> None:
+        self._exec(
+            "UPDATE sync_peers SET last_sync=?, last_ok=?, last_error=? WHERE host=? AND port=?",
+            (now(), 1 if ok else 0, (error or "")[:200], host, int(port)),
+        )
+
+    def import_app_metadata(self, item: dict) -> None:
+        """同步进来的应用：只保留公开元数据，不写任何密钥。"""
+        self._exec(
+            "INSERT OR REPLACE INTO apps(id, name, app_id, secret_hash, redirect_uris, scopes, description,"
+            " is_demo, created_at, public_code, publisher_name, trust, allowed_regions,"
+            " verified_at, verify_level, verify_expires_at, certificate_id)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                new_id(),
+                (item.get("name") or "未命名应用")[:40],
+                item["app_id"],
+                "",
+                json.dumps(item.get("redirect_uris") or [], ensure_ascii=False),
+                json.dumps(item.get("scopes") or ["profile"]),
+                (item.get("description") or "")[:200],
+                0,
+                now(),
+                (item.get("public_code") or "")[:40],
+                (item.get("publisher") or "")[:40],
+                "remote",
+                (item.get("allowed_regions") or "")[:200],
+                now() if (item.get("protect") or {}).get("verified") else None,
+                (item.get("protect") or {}).get("level") or "",
+                None,
+                (item.get("protect") or {}).get("certificate_id") or "",
+            ),
+        )
+
+    def refresh_app_metadata(self, app_id: str, item: dict) -> bool:
+        row = self.get_app(app_id)
+        if not row:
+            return False
+        try:
+            updated = self.update_app(
+                app_id,
+                (item.get("name") or row["name"])[:40],
+                item.get("redirect_uris") or row["redirect_uris"],
+                (item.get("description") if item.get("description") is not None else row.get("description") or "")[:200],
+            )
+        except Exception:  # noqa: BLE001
+            return False
+        if item.get("allowed_regions") is not None:
+            self.set_app_regions(app_id, (item.get("allowed_regions") or "")[:200])
+        return bool(updated)
 
     # ------------------------------------------------------------------ 设备实例与信号
     def upsert_installation(self, did: str, user_id: str | None, ip: str, ua: str) -> dict:

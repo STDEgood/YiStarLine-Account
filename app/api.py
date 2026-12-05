@@ -278,6 +278,14 @@ class Api:
         r("POST", r"^/api/system/backup$", self.make_backup)
         r("GET", r"^/api/system/datadrive$", self.datadrive_status)
         r("POST", r"^/api/system/datadrive/setup$", self.datadrive_setup)
+        r("GET", r"^/api/sync/status$", self.sync_status)
+        r("POST", r"^/api/sync/enable$", self.sync_enable)
+        r("POST", r"^/api/sync/link$", self.sync_link)
+        r("POST", r"^/api/sync/now$", self.sync_now)
+        r("DELETE", r"^/api/sync/peer$", self.sync_forget)
+        r("GET", r"^/api/sync/snapshot$", self.sync_snapshot)
+        r("POST", r"^/api/sync/merge$", self.sync_merge)
+        r("POST", r"^/api/sync/pair$", self.sync_pair_incoming)
         r("POST", r"^/api/system/open$", self.open_folder)
         r("POST", r"^/api/system/shutdown$", self.shutdown)
         r("POST", r"^/api/account/delete$", self.delete_account)
@@ -1009,6 +1017,7 @@ class Api:
             "name": app["name"],
             "description": app.get("description") or "",
             "publisher": app.get("publisher_name") or "",
+            "trust": app.get("trust") or "managed",
             "allowed_regions": (app.get("allowed_regions") or "").strip(),
             "redirect_uris": app["redirect_uris"],
             "scopes": app["scopes"],
@@ -1341,6 +1350,142 @@ class Api:
                          detail=mode)
         return json_reply({"ok": True, "started": True, "mode": mode,
                            "message": "已发起，请在 UAC 窗口确认；日志：data\\datadrive.log"})
+
+    # ------------------------------------------------------------------ 局域网同步
+    def sync_engine(self):
+        engine = getattr(self, "_sync_engine_obj", None)
+        if engine is None:
+            from .sync import SyncEngine
+
+            engine = SyncEngine(self.store, lambda: self.base_url)
+            engine.load_peers()
+            self._sync_engine_obj = engine
+        return engine
+
+    def _sync_enabled(self) -> bool:
+        return self.store.meta_get("sync_enabled", "0") == "1"
+
+    def sync_status(self, req: Request) -> Reply:
+        self.require_user(req)
+        engine = self.sync_engine()
+        enabled = self._sync_enabled()
+        peers = [
+            {
+                "host": row["host"], "port": int(row["port"]), "name": row.get("name") or row["host"],
+                "last_sync": int(row.get("last_sync") or 0), "last_ok": bool(row.get("last_ok")),
+                "last_error": row.get("last_error") or "",
+            }
+            for row in engine.peers()
+        ]
+        return json_reply({
+            "ok": True,
+            "enabled": enabled,
+            "device": {"did": engine.device_id(), "name": engine.device_name()},
+            "pairing_code": engine.pairing_code() if enabled else "",
+            "peers": peers,
+            "discovered": engine.discovered() if enabled else [],
+        })
+
+    def sync_enable(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        data = req.json()
+        enabled = _bool(data, "enabled", True)
+        self.store.meta_set("sync_enabled", "1" if enabled else "0")
+        name = _str(data, "name").strip()
+        engine = self.sync_engine()
+        if name:
+            engine.set_device_name(name[:40])
+        if enabled:
+            engine.start()
+        else:
+            engine.stop()
+        self.store.audit("sync_toggle", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                         detail="ON" if enabled else "OFF")
+        return self.sync_status(req)
+
+    def sync_link(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        if not self._sync_enabled():
+            raise ApiError(400, "sync_disabled", "请先开启局域网同步")
+        data = req.json()
+        host = _str(data, "host").strip()
+        try:
+            port = int(data.get("port") or config.DEFAULT_PORT)
+        except (TypeError, ValueError):
+            raise ApiError(400, "invalid_port", "端口不正确")
+        code = _str(data, "code").strip()
+        if not host or not code:
+            raise ApiError(400, "missing_fields", "请填写对端地址与配对码")
+        try:
+            result = self.sync_engine().pair(host, port, code)
+        except Exception as exc:  # noqa: BLE001
+            raise ApiError(400, "pair_failed", f"配对失败：{exc}")
+        self.store.audit("sync_paired", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                         detail=f"{host}:{port}")
+        return json_reply({"ok": True, "peer": result.get("peer", host)})
+
+    def sync_now(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        if not self._sync_enabled():
+            raise ApiError(400, "sync_disabled", "请先开启局域网同步")
+        results = self.sync_engine().sync_all()
+        ok = [r for r in results if r.get("ok")]
+        self.store.audit("sync_run", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                         detail=f"×{len(ok)}")
+        return json_reply({"ok": True, "results": results})
+
+    def sync_forget(self, req: Request) -> Reply:
+        user = self.require_user(req)
+        data = req.json()
+        host = _str(data, "host").strip()
+        try:
+            port = int(data.get("port") or config.DEFAULT_PORT)
+        except (TypeError, ValueError):
+            raise ApiError(400, "invalid_port", "端口不正确")
+        self.store.delete_sync_peer(host, port)
+        self.store.audit("sync_forget", user["id"], user["username"], None, ip=req.ip, ua=req.ua,
+                         detail=f"{host}:{port}")
+        return json_reply({"ok": True})
+
+    def _sync_token_valid(self, req: Request) -> bool:
+        token = req.headers.get("x-yaua-sync", "").strip()
+        if not token:
+            return False
+        return bool(self.store.find_sync_peer_by_token(token))
+
+    def sync_snapshot(self, req: Request) -> Reply:
+        if not self._sync_enabled() or not self._sync_token_valid(req):
+            raise ApiError(403, "sync_denied", "未授权的同步请求")
+        return json_reply({"ok": True, **self.sync_engine().snapshot()})
+
+    def sync_merge(self, req: Request) -> Reply:
+        if not self._sync_enabled() or not self._sync_token_valid(req):
+            raise ApiError(403, "sync_denied", "未授权的同步请求")
+        result = self.sync_engine().merge(req.json())
+        return json_reply({"ok": True, **result})
+
+    def sync_pair_incoming(self, req: Request) -> Reply:
+        if not self._sync_enabled():
+            raise ApiError(403, "sync_disabled", "对端未开启局域网同步")
+        data = req.json()
+        code = _str(data, "code").strip()
+        engine = self.sync_engine()
+        if not engine.verify_pair_code(code):
+            raise ApiError(400, "invalid_code", "配对码不正确或已过期")
+        peer_did = _str(data, "did").strip()
+        peer_name = _str(data, "name").strip()[:40]
+        try:
+            peer_port = int(data.get("port") or config.DEFAULT_PORT)
+        except (TypeError, ValueError):
+            peer_port = config.DEFAULT_PORT
+        token = security.new_secret(24)
+        self.store.upsert_sync_peer(req.ip, peer_port, peer_did, peer_name, token)
+        engine.load_peers()
+        engine.consume_pair_code()
+        self.store.audit("sync_paired_in", None, peer_name or req.ip, None, ip=req.ip, ua=req.ua,
+                         detail=f"{req.ip}:{peer_port}")
+        return json_reply({"ok": True, "token": token, "did": engine.device_id(),
+                           "name": engine.device_name()})
 
     def make_backup(self, req: Request) -> Reply:
         user = self.require_user(req)

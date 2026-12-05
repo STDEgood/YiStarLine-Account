@@ -457,6 +457,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.port:
             config.save_config({**cfg, "port": port})
 
+        try:
+            if api._sync_enabled():
+                api.sync_engine().start()
+                logger.info("局域网同步已启用，设备名=%s", api.sync_engine().device_name())
+        except Exception:  # noqa: BLE001
+            logger.exception("启动局域网同步失败")
+
         threading.Thread(target=purge_loop, args=(store, stop_event), daemon=True).start()
 
         def handle_signal(signum, _frame):  # noqa: ANN001
