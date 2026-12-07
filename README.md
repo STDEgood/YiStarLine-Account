@@ -1,5 +1,7 @@
 # YiStarLine Account Unified App
 
+> 官网 / 接入文档：[yistarline.icu/YAUA.html](https://yistarline.icu/YAUA.html)
+
 > 本机账户与单点登录中心 · 完全离线 · 为你的所有产品提供「一次登录，处处免密」
 
 YiStarLine Account Unified App（简称 **YAUA**）是一个运行在本机的账户中心：注册、登录、会话、授权与审计都在本地完成，
