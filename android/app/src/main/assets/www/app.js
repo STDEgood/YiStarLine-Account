@@ -1267,6 +1267,7 @@
         <div class="row" style="gap:6px">
           ${app.is_demo || app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="edit-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.edit'))}</button>`}
           ${app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="rotate-secret" data-app="${esc(app.app_id)}">${esc(t('dev.app.rotate'))}</button>`}
+          ${app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="app-snippet" data-app="${esc(app.app_id)}" data-name="${esc(app.name)}">${esc(t('dev.app.snippet'))}</button>`}
           ${app.is_demo ? '' : `<button class="btn btn-sm btn-outline-danger" data-act="delete-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.delete'))}</button>`}
         </div>
       </div>
@@ -2281,6 +2282,54 @@
         toast(err.message || t('sync.pairFailed'), 'bad');
       }
     },
+    'app-snippet'(btn) {
+      const appId = btn.dataset.app || '';
+      const name = btn.dataset.name || '';
+      const esc2 = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      const web = [
+        `<script src="http://127.0.0.1:8600/yl-sso.js"`,
+        `        data-yl-app-id="${esc2(appId)}"`,
+        `        data-yl-exchange="/sso/exchange"><\/script>`,
+        `<button data-yl-login>使用 YiStarLine 登录</button>`
+      ].join('\n');
+      const js = [
+        'const { ticket } = await YLAccount.login({',
+        `  appId: '${esc2(appId)}`,     // redirectUri 默认当前页面`,
+        '});',
+        'await YLAccount.exchangeTicket({ exchange: "/sso/exchange", ticket });'
+      ].join('\n');
+      const py = [
+        'from yistarline_sso import YiStarLineSSO',
+        '',
+        'sso = YiStarLineSSO(',
+        `    app_id="${esc2(appId)}",`,
+        '    app_secret="ylsec_你的密钥",',
+        ')',
+        'info = sso.login_browser()   # 打开浏览器，一步登录',
+        'print(info["user"]["display_name"])'
+      ].join('\n');
+      const curl = [
+        'curl -X POST http://127.0.0.1:8600/api/v1/ticket/redeem \\',
+        '  -H "Content-Type: application/json" \\',
+        `  -d '{"app_id":"${esc2(appId)}","app_secret":"ylsec_你的密钥","ticket":"ylt_..."}'`
+      ].join('\n');
+      const block = (id, code) => `<div class="panel ${id === 'web' ? 'on' : ''}" data-snippet="${id}">
+        <div class="copy-inline" style="margin:0 0 8px"><span class="mono dim" style="font-size:11px">${id === 'web' ? 'HTML' : id === 'js' ? 'JavaScript' : id === 'py' ? 'Python' : 'Shell'}</span>
+          <button class="btn btn-sm btn-ghost" data-act="copy" data-copy="${esc(code)}">${icon('copy', 12)}${esc(t('common.copy'))}</button></div>
+        <pre style="margin:0;white-space:pre-wrap;word-break:break-word"><code>${esc(code)}</code></pre>
+      </div>`;
+      openModal(`<h3>${esc(t('dev.snippet.title', { name }))}</h3>
+        <p class="modal-sub">${esc(t('dev.snippet.desc'))}</p>
+        <div class="tabs" data-snippet-tabs>
+          <button class="tab on" data-snippet-tab="web">${esc(t('dev.snippet.tab.web'))}</button>
+          <button class="tab" data-snippet-tab="js">${esc(t('dev.snippet.tab.js'))}</button>
+          <button class="tab" data-snippet-tab="py">${esc(t('dev.snippet.tab.py'))}</button>
+          <button class="tab" data-snippet-tab="curl">${esc(t('dev.snippet.tab.curl'))}</button>
+        </div>
+        ${block('web', web)}${block('js', js)}${block('py', py)}${block('curl', curl)}
+        <div class="alert accent" style="margin-top:14px">${icon('info')}<div>${esc(t('dev.snippet.note'))}</div></div>
+        <div class="modal-actions"><button class="btn" data-act="close-modal">${esc(t('common.close'))}</button></div>`);
+    },
     async 'sync-pair-pending'(btn) {
       try {
         const res = await api('/api/sync/link', {
@@ -2690,6 +2739,19 @@
       target.classList.remove('is-busy');
     }
   });
+
+  /* 接入代码弹窗的语言标签切换 */
+  document.addEventListener('click', (event) => {
+    const tab = event.target.closest('[data-snippet-tab]');
+    if (!tab) return;
+    const root = tab.closest('.modal') || document;
+    root.querySelectorAll('[data-snippet-tab]').forEach((btn) => {
+      btn.classList.toggle('on', btn === tab);
+    });
+    root.querySelectorAll('[data-snippet]').forEach((panel) => {
+      panel.classList.toggle('on', panel.dataset.snippet === tab.dataset.snippetTab);
+    });
+  }, true); /* snippetTabListen */
 
   document.addEventListener('submit', async (event) => {
     const form = event.target.closest('form[data-form]');

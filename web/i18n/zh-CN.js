@@ -840,6 +840,14 @@
     "login.pairTitle": "先和电脑配对",
     "login.pairSub": "在电脑上打开「数据与备份 → 局域网同步」，填入它显示的配对码。",
     "login.pairedToast": "已配对，选择电脑上的账号登录",
+    "dev.app.snippet": "接入代码",
+    "dev.snippet.title": "接入「{name}」",
+    "dev.snippet.desc": "把下面的代码复制到你的项目即可，app_id 已自动填好。",
+    "dev.snippet.note": "网页端不要放 app_secret；密钥只在后端使用。回调地址要与应用白名单完全一致。",
+    "dev.snippet.tab.web": "网页 · 零代码",
+    "dev.snippet.tab.js": "网页 · JS",
+    "dev.snippet.tab.py": "Python",
+    "dev.snippet.tab.curl": "curl",
     "consent.publisher": "发布者 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

@@ -841,6 +841,14 @@
     "login.pairTitle": "Pair with the PC first",
     "login.pairSub": "On the PC open Data & backup > LAN sync and enter the pairing code shown there.",
     "login.pairedToast": "Paired - pick an account from the PC",
+    "dev.app.snippet": "Integration code",
+    "dev.snippet.title": "Integrate {name}",
+    "dev.snippet.desc": "Copy the snippet into your project - the app_id is already filled in.",
+    "dev.snippet.note": "Never ship app_secret to the browser; keep it server-side. The redirect URI must match the whitelist exactly.",
+    "dev.snippet.tab.web": "Web - zero code",
+    "dev.snippet.tab.js": "Web - JS",
+    "dev.snippet.tab.py": "Python",
+    "dev.snippet.tab.curl": "curl",
     "consent.publisher": "Published by {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

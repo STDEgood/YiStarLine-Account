@@ -840,6 +840,14 @@
     "login.pairTitle": "先に PC とペアリング",
     "login.pairSub": "PC で「データとバックアップ → LAN 同期」を開き、表示されたコードを入力してください。",
     "login.pairedToast": "ペアリング完了。PC のアカウントを選んでください",
+    "dev.app.snippet": "連携コード",
+    "dev.snippet.title": "{name} を連携",
+    "dev.snippet.desc": "下のコードをプロジェクトに貼るだけです。app_id は入力済みです。",
+    "dev.snippet.note": "app_secret をブラウザに置かないでください。リダイレクト URI はホワイトリストと完全一致が必要です。",
+    "dev.snippet.tab.web": "Web・コード不要",
+    "dev.snippet.tab.js": "Web・JS",
+    "dev.snippet.tab.py": "Python",
+    "dev.snippet.tab.curl": "curl",
     "consent.publisher": "発行元 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};

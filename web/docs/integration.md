@@ -9,6 +9,64 @@
 
 ---
 
+## 0. 三行接入（推荐）
+
+不用手写流程，SDK 已经把你需要的都封好了。选一种场景照抄即可。
+
+### 0.1 网页 · 零代码
+
+```html
+<script src="http://127.0.0.1:8600/yl-sso.js"
+        data-yl-app-id="ylc_你的应用ID"
+        data-yl-exchange="/sso/exchange"></script>
+
+<button data-yl-login>使用 YiStarLine 登录</button>
+```
+
+- 自动绑定按钮、自动打开授权窗口、自动把票据 `POST` 到 `data-yl-exchange`
+- 授权窗口回到产品页面时，SDK 自动把票据交回并关闭窗口（不需要单独写回调页）
+- 监听结果：`document.addEventListener('yl-login', e => console.log(e.detail))`
+
+### 0.2 网页 · 三行 JS
+
+```js
+const { ticket } = await YLAccount.login({ appId: 'ylc_你的应用ID' }); // redirectUri 默认当前页面
+await YLAccount.exchangeTicket({ exchange: '/sso/exchange', ticket });  // 后端兑换
+```
+
+其它入口：`YLAccount.button('#login', { appId, exchange })`、`YLAccount.autoInit()`、`YLAccount.silentLogin()`。
+
+### 0.3 桌面 / CLI · 一步登录（Python）
+
+```python
+from yistarline_sso import YiStarLineSSO
+
+info = YiStarLineSSO('ylc_你的应用ID', 'ylsec_你的密钥').login_browser()
+print(info['user']['display_name'])
+```
+
+`login_browser()` 会在本机起一个临时回调服务、打开浏览器、等回调、兑换身份，整个过程一次调用完成。
+命令行也行：`python yistarline_sso.py ylc_xxx ylsec_xxx`。
+
+### 0.4 Web 框架回调
+
+```python
+# Flask
+@app.get('/sso/callback')
+def sso_callback():
+    info = sso.handle_callback(request.args)
+    session['user'] = info['user']
+    return redirect('/')
+
+# FastAPI
+@app.get('/sso/callback')
+def sso_callback(request: Request):
+    info = sso.handle_callback(dict(request.query_params))
+    return RedirectResponse('/')
+```
+
+---
+
 ## 1. 接入前准备
 
 1. 安装并启动 YiStarLine Account（桌面客户端 `YiStarLine Account.exe`，或 `run/start-app.vbs`）。

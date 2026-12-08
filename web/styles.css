@@ -1417,3 +1417,14 @@ body.m-sheet-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* 接入代码弹窗里的语言切换 */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: 14px 0 0; }
+.tab {
+  background: none; border: 0; border-bottom: 2px solid transparent; padding: 7px 10px;
+  font-size: 12px; font-weight: 600; color: var(--text-3); cursor: pointer;
+}
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--accent); border-color: var(--accent); }
+.panel { display: none; }
+.panel.on { display: block; }

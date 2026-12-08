@@ -140,6 +140,100 @@ class YiStarLineSSO:
 
         return unquote_plus(query.get("ticket", "")), unquote_plus(query.get("state", ""))
 
+    # ------------------------------------------------------------------ 一步登录
+    def login_browser(self, state: str = "", timeout: float = 180.0, open_browser: bool = True,
+                      port: int = 0, callback_path: str = "/sso/callback",
+                      success_html: str = "") -> dict:
+        """桌面 / CLI 一步登录：起本地回调服务 → 打开浏览器 → 等回调 → 兑换身份。
+
+        这是最省事的接入方式，调用一次就能拿到 user 与 access_token：
+
+            info = YiStarLineSSO(app_id, app_secret).login_browser()
+            print(info["user"]["display_name"])
+
+        没有浏览器或需要完全自定义时，请改用 authorize_url() + handle_callback()。
+        """
+        import http.server
+        import secrets
+        import socketserver
+        import threading
+        import webbrowser
+        from urllib.parse import parse_qs, urlsplit
+
+        captured: dict = {}
+        done = threading.Event()
+
+        html = success_html or (
+            "<!doctype html><meta charset='utf-8'><title>登录成功</title>"
+            "<body style='font-family:-apple-system,Segoe UI,sans-serif;display:grid;"
+            "place-items:center;height:100vh;margin:0;color:#111'>"
+            "<div style='text-align:center'><h2 style='margin:0 0 8px'>登录成功</h2>"
+            "<p style='color:#666;margin:0'>可以关闭此窗口，回到应用继续。</p></div>"
+        )
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                parts = urlsplit(self.path)
+                if parts.path != callback_path:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                query = parse_qs(parts.query)
+                captured["ticket"] = (query.get("ticket") or [""])[0]
+                captured["state"] = (query.get("state") or [""])[0]
+                captured["error"] = (query.get("error") or [""])[0]
+                body = html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                done.set()
+
+            def log_message(self, *args) -> None:  # 静音访问日志
+                return
+
+        class Server(socketserver.TCPServer):
+            allow_reuse_address = True
+
+        httpd = Server(("127.0.0.1", port), Handler)
+        actual_port = httpd.server_address[1]
+        redirect_uri = f"http://127.0.0.1:{actual_port}{callback_path}"
+        nonce = state or secrets.token_hex(8)
+        url = self.authorize_url(redirect_uri, state=nonce)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            if open_browser:
+                webbrowser.open(url)
+            if not done.wait(timeout):
+                raise SSOError("timeout", "等待浏览器授权超时")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        if captured.get("error"):
+            raise SSOError(captured["error"], "授权未完成：" + captured["error"])
+        ticket = captured.get("ticket", "")
+        if not ticket:
+            raise SSOError("invalid_ticket", "回调未携带票据")
+        return self.redeem(ticket)
+
+    def handle_callback(self, query: dict) -> dict:
+        """Web 框架回调里用：传入 query 参数（值可以是 str 或 list），返回兑换后的身份。"""
+        def first(name: str) -> str:
+            value = query.get(name, "")
+            if isinstance(value, (list, tuple)):
+                return str(value[0]) if value else ""
+            return str(value or "")
+
+        error = first("error")
+        if error:
+            raise SSOError(error, "授权未完成：" + error)
+        ticket = first("ticket")
+        if not ticket:
+            raise SSOError("invalid_ticket", "回调未携带票据")
+        return self.redeem(ticket)
+
     def wait_for_service(self, timeout: float = 20.0) -> str:
         """等待本机服务就绪（产品启动时很有用），返回 base_url。"""
         deadline = time.time() + timeout
@@ -150,3 +244,18 @@ class YiStarLineSSO:
             except (SSOError, OSError):
                 time.sleep(0.25)
         raise SSOError("service_unavailable", "YiStarLine Account 服务未就绪")
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="YiStarLine SSO 一步登录演示")
+    parser.add_argument("app_id", help="应用 ID（ylc_ 开头）")
+    parser.add_argument("app_secret", nargs="?", default="", help="应用密钥（应用码登录可省略）")
+    parser.add_argument("--base-url", default="", help="服务地址，默认自动发现")
+    args = parser.parse_args()
+
+    client = YiStarLineSSO(args.app_id, args.app_secret, base_url=args.base_url)
+    info = client.login_browser()
+    user = info.get("user", {})
+    print("登录成功：", user.get("display_name") or user.get("username"))
+    print("访问令牌：", (info.get("access_token") or "")[:16] + "…")

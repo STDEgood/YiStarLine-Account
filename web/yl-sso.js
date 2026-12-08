@@ -110,7 +110,10 @@
   function login(options) {
     options = options || {};
     if (!options.appId) return Promise.reject(new Error('缺少 appId'));
-    if (!options.redirectUri) return Promise.reject(new Error('缺少 redirectUri'));
+    if (!options.redirectUri) {
+      // 默认回到当前页面：回调页可以复用产品自己的页面（SDK 自动处理 ticket）
+      options.redirectUri = global.location.origin + global.location.pathname;
+    }
 
     return (options.baseUrl ? Promise.resolve(trimBase(options.baseUrl)) : discover()).then(function (base) {
       return new Promise(function (resolve, reject) {
@@ -176,6 +179,30 @@
         }
 
         global.addEventListener('message', onMessage);
+      });
+    }).then(function (result) {
+      if (options.exchange && result && result.ticket) {
+        return exchangeTicket({ exchange: options.exchange, ticket: result.ticket, state: result.state });
+      }
+      return result;
+    });
+  }
+
+  /**
+   * 把票据 POST 给产品后端（由后端兑换，前端不接触 app_secret）。
+   * @param {{exchange:string, ticket:string, state?:string}} options
+   */
+  function exchangeTicket(options) {
+    if (!options || !options.exchange) return Promise.reject(new Error('缺少 exchange 地址'));
+    return fetch(options.exchange, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: options.ticket, state: options.state || '' }),
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error((data.error && data.error.message) || '登录失败');
+        return data;
       });
     });
   }
@@ -247,6 +274,87 @@
     });
   }
 
+  /**
+   * 把页面上所有 [data-yl-login] 元素变成登录按钮。
+   * 支持的属性：data-yl-app-id、data-yl-redirect、data-yl-exchange、data-yl-prompt
+   */
+  function autoInit(options) {
+    var nodes = document.querySelectorAll('[data-yl-login]');
+    Array.prototype.forEach.call(nodes, function (el) { bindButton(el, options); });
+    return nodes.length;
+  }
+
+  function bindButton(el, options) {
+    if (!el || el.getAttribute('data-yl-bound') === '1') return el;
+    el.setAttribute('data-yl-bound', '1');
+    var ds = el.dataset || {};
+    var cfg = Object.assign({
+      appId: ds.ylAppId || '',
+      redirectUri: ds.ylRedirect || (global.location.origin + global.location.pathname),
+      exchange: ds.ylExchange || '',
+      prompt: ds.ylPrompt || '',
+    }, options || {});
+    el.addEventListener('click', function (event) {
+      event.preventDefault();
+      if (!cfg.appId) {
+        console.error('[YLAccount] 缺少 data-yl-app-id');
+        return;
+      }
+      el.setAttribute('aria-busy', 'true');
+      el.style.opacity = '0.75';
+      login(cfg).then(function (result) {
+        el.removeAttribute('aria-busy');
+        el.style.opacity = '';
+        el.dispatchEvent(new CustomEvent('yl-login', { detail: result, bubbles: true }));
+      }).catch(function (err) {
+        el.removeAttribute('aria-busy');
+        el.style.opacity = '';
+        el.dispatchEvent(new CustomEvent('yl-error', { detail: err, bubbles: true }));
+        console.error('[YLAccount]', err);
+      });
+    });
+    return el;
+  }
+
+  /** 生成一个开箱即用的登录按钮：YLAccount.button('#login', {appId, exchange}) */
+  function button(target, options) {
+    var el = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!el) return null;
+    if (!el.hasAttribute('data-yl-login')) {
+      el.setAttribute('data-yl-login', '');
+      el.classList.add('yl-login-button');
+      el.style.cssText += ';display:inline-flex;align-items:center;gap:8px;padding:10px 16px;' +
+        'border-radius:10px;border:0;background:#2563eb;color:#fff;cursor:pointer;' +
+        'font:600 14px/1.2 -apple-system,"Segoe UI","PingFang SC",sans-serif';
+      if (!String(el.textContent || '').trim()) el.textContent = '使用 YiStarLine 登录';
+    }
+    return bindButton(el, options || {});
+  }
+
+  function autoBoot() {
+    if (global.YL_SSO_AUTO === false) return;
+    var params = new URLSearchParams(global.location.search);
+    if ((params.get('ticket') || params.get('error')) && global.opener) {
+      // 授权窗口回到产品页面：把票据交回父窗口并自动关闭
+      handleCallback();
+      return;
+    }
+    var script = document.currentScript || document.querySelector('script[data-yl-app-id]');
+    if (!script || !script.dataset || !script.dataset.ylAppId) return;
+    autoInit({
+      appId: script.dataset.ylAppId,
+      redirectUri: script.dataset.ylRedirect || (global.location.origin + global.location.pathname),
+      exchange: script.dataset.ylExchange || '',
+    });
+  }
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', autoBoot);
+    } else {
+      setTimeout(autoBoot, 0);
+    }
+  }
+
   var api = {
     configure: configure,
     discover: discover,
@@ -257,6 +365,9 @@
     handleCallback: handleCallback,
     userinfo: userinfo,
     passwordLogin: passwordLogin,
+    exchangeTicket: exchangeTicket,
+    autoInit: autoInit,
+    button: button,
     health: health,
     get baseUrl() { return state.baseUrl; },
   };
