@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var $ = function (sel) { return document.querySelector(sel); };
-  var state = { appId: '', me: null };
+  var state = { appId: '', me: null, manifest: null, redirectPath: '/demo/callback' };
 
   try {
     var theme = localStorage.getItem('yl-theme');
@@ -106,7 +106,7 @@
       button.innerHTML = '正在打开授权窗口…';
       YLAccount.login({
         appId: state.appId,
-        redirectUri: window.location.origin + '/demo/callback',
+        redirectUri: window.location.origin + (state.redirectPath || '/demo/callback'),
       })
         .then(function () {
           return refresh();
@@ -184,7 +184,16 @@
     bindPasswordLogin();
     bindProfileActions();
     bindHealth();
-    request('/api/public/config')
+    fetch('/demo/.yaua', { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (manifest) {
+        if (!manifest) return;
+        state.manifest = manifest;
+        if (manifest.redirect) state.redirectPath = manifest.redirect;
+        if (manifest.name) document.title = manifest.name;
+      })
+      .catch(function () { /* .yaua 可选，缺失时用默认值 */ })
+      .then(function () { return request('/api/public/config'); })
       .then(function (config) {
         state.appId = config.demo_app_id || '';
         var el = $('#demo-app-id');
