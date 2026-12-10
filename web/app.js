@@ -1268,6 +1268,7 @@
           ${app.is_demo || app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="edit-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.edit'))}</button>`}
           ${app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="rotate-secret" data-app="${esc(app.app_id)}">${esc(t('dev.app.rotate'))}</button>`}
           ${app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="app-snippet" data-app="${esc(app.app_id)}" data-name="${esc(app.name)}">${esc(t('dev.app.snippet'))}</button>`}
+          ${app.trust === 'remote' ? '' : `<button class="btn btn-sm" data-act="export-yaua" data-app="${esc(app.app_id)}" data-name="${esc(app.name)}" data-code="${esc(app.public_code || '')}" data-redirect="${esc((app.redirect_uris || [])[0] || '')}">${esc(t('dev.app.yaml'))}</button>`}
           ${app.is_demo ? '' : `<button class="btn btn-sm btn-outline-danger" data-act="delete-app" data-app="${esc(app.app_id)}">${esc(t('dev.app.delete'))}</button>`}
         </div>
       </div>
@@ -2281,6 +2282,27 @@
       } catch (err) {
         toast(err.message || t('sync.pairFailed'), 'bad');
       }
+    },
+    'export-yaua'(btn) {
+      const manifest = {
+        name: btn.dataset.name || '',
+        app_id: btn.dataset.app || '',
+        code: btn.dataset.code || '',
+        redirect: btn.dataset.redirect || 'http://127.0.0.1:{port}/sso/callback',
+        scopes: ['profile'],
+        secret: ''
+      };
+      const text = JSON.stringify(manifest, null, 2) + '\n';
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = (btn.dataset.name || 'app').replace(/[\\/:*?"<>|]/g, '-') + '.yaua';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast(t('toast.yauaExported'));
     },
     'app-snippet'(btn) {
       const appId = btn.dataset.app || '';
