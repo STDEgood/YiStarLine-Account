@@ -848,6 +848,8 @@
     "dev.snippet.tab.js": "Web・JS",
     "dev.snippet.tab.py": "Python",
     "dev.snippet.tab.curl": "curl",
+    "dev.app.yaml": ".yaua を書き出す",
+    "toast.yauaExported": ".yaua を書き出しました。プロジェクト直下に置いてください",
     "consent.publisher": "発行元 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};
