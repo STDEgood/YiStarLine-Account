@@ -849,6 +849,8 @@
     "dev.snippet.tab.js": "Web - JS",
     "dev.snippet.tab.py": "Python",
     "dev.snippet.tab.curl": "curl",
+    "dev.app.yaml": "Export .yaua",
+    "toast.yauaExported": ".yaua exported - drop it into your project root",
     "consent.publisher": "Published by {name}"
   };
   global.YL_I18N = global.YL_I18N || {};
