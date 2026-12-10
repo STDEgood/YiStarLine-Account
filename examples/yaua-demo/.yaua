@@ -1,0 +1,6 @@
+{
+  "name": "YiStarLine Notes",
+  "code": "YLP-XXXX-XXXX-XXXX",
+  "redirect": "http://127.0.0.1:{port}/sso/callback",
+  "scopes": ["profile"]
+}
