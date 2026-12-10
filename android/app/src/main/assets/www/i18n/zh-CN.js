@@ -848,6 +848,8 @@
     "dev.snippet.tab.js": "网页 · JS",
     "dev.snippet.tab.py": "Python",
     "dev.snippet.tab.curl": "curl",
+    "dev.app.yaml": "导出 .yaua",
+    "toast.yauaExported": "已导出 .yaua，放到项目根目录即可",
     "consent.publisher": "发布者 {name}"
   };
   global.YL_I18N = global.YL_I18N || {};
